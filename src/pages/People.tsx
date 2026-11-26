@@ -8,7 +8,8 @@ import { useWorkspace } from '../context/WorkspaceContext'
 import Icon from '../components/Icon'
 import Skeleton from '../components/Skeleton'
 import PersonProfileView, { type PersonData } from '../components/PersonProfileView'
-import { DayTimeline, PersonRecords } from '../components/PersonExtras'
+import { PersonRecords } from '../components/PersonExtras'
+import PersonDay from '../components/PersonDay'
 import { flagOf, unexcused, type AbsenceLike, type PersonSignals } from '../lib/peopleFlags'
 import { minutesApart, plannedStartOf } from '../lib/personStats'
 import { compareToTeam, perPersonMetrics, type TeamInputs } from '../lib/teamStats'
@@ -260,7 +261,7 @@ function PersonProfile({ id }: { id: string }) {
         </div>
       )}
       {data && <div style={{ opacity: isFetching && !isLoading ? 0.6 : 1, transition: 'opacity .15s' }}><PersonProfileView data={data} /></div>}
-      {raw && <DayTimeline userId={id} dates={[...new Set([...raw.shifts.map((x) => x.work_date).filter((d) => d <= today), ...raw.checkins.map((x) => x.work_date)])].sort().reverse()} />}
+      {raw && <PersonDay userId={id} dates={[...new Set([...raw.shifts.map((x) => x.work_date).filter((d) => d <= today), ...raw.checkins.map((x) => x.work_date)])].sort().reverse()} />}
       {raw && <PersonRecords userId={id} workspaceId={raw.profile.workspace_id} />}
     </div>
   )

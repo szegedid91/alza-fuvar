@@ -136,8 +136,7 @@ const EVENT_LABEL: Record<string, { label: string; icon: IconName }> = {
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' })
 
 // Egy nap idővonala: minden, amit az ember aznap az alkalmazásban csinált, idő szerint
-export function DayTimeline({ userId, dates }: { userId: string; dates: string[] }) {
-  const [date, setDate] = useState(dates[0] ?? '')
+export function DayTimeline({ userId, date }: { userId: string; date: string }) {
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['person', 'day', userId, date],
     enabled: !!date,
@@ -182,15 +181,7 @@ export function DayTimeline({ userId, dates }: { userId: string; dates: string[]
   })
   return (
     <div className="card stack" style={{ gap: 8 }}>
-      <div className="between" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <div className="card-title" style={{ margin: 0 }}><Icon name="history" />Egy nap idővonala</div>
-        {dates.length > 0 && (
-          <select className="select" value={date} onChange={(e) => setDate(e.target.value)} style={{ width: 'auto', minHeight: 34 }} aria-label="Nap kiválasztása">
-            {dates.slice(0, 120).map((d) => <option key={d} value={d}>{formatDate(d)}</option>)}
-          </select>
-        )}
-      </div>
-      {dates.length === 0 && <div className="tiny muted">Az időszakban nincs olyan nap, amikor be volt osztva vagy becsekkolt.</div>}
+      <div className="card-title" style={{ margin: 0 }}><Icon name="history" />Idővonal</div>
       {isLoading && <div className="tiny muted">Betöltés…</div>}
       {isError && <div className="alert error">Az idővonal betöltése nem sikerült: {errMsg(error, 'ismeretlen hiba')}</div>}
       {data && data.length === 0 && <div className="tiny muted">Ezen a napon nem rögzített semmit az alkalmazásban.</div>}
