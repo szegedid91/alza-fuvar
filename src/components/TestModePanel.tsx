@@ -65,9 +65,11 @@ export default function TestModePanel() {
       clearTestEvents()
       clearWorkDayPin()
       await qc.invalidateQueries()
-      const r = data as unknown as { shifts?: { round: number; route: string | null; plate: string }[]; shift_created?: boolean } | null
+      const r = data as unknown as { shifts?: { round: number; route: string | null; plate: string }[]; shift_created?: boolean; cleared_days?: string[] } | null
+      // a szerver a beragadt (nyitott becsekkolású) korábbi napokat is törli — jelezzük, ha volt ilyen
+      const stuck = r?.cleared_days?.length ?? 0
       const shifts = (r?.shifts ?? []).map((s) => `${s.plate}${s.route ? ` · ${s.route} járat` : ''}${(r?.shifts?.length ?? 0) > 1 ? ` · ${s.round}. kör` : ''}`).join(', ')
-      setMsg(`A mai nap újraindítva. Beosztás: ${shifts || 'nincs'}${r?.shift_created ? ' (most kapta)' : ''}. Kezdd a becsekkolással.`)
+      setMsg(`A mai nap újraindítva${stuck ? `, és ${stuck} korábbi beragadt nap is törölve` : ''}. Beosztás: ${shifts || 'nincs'}${r?.shift_created ? ' (most kapta)' : ''}. Kezdd a becsekkolással.`)
       toast.success('Tesztnap újraindítva')
       setOpen(false)
       navigate('/')
