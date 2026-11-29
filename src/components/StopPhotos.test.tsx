@@ -139,13 +139,14 @@ describe('StopPhotos', () => {
     expect(inserted).toHaveLength(6)
   })
 
-  it('a mezőhöz nem sorolható kijelző-üzenet a megjegyzésbe és az admin naplójába kerül', async () => {
+  it('a mezőhöz nem sorolható kijelző-üzenet csak az admin naplójába kerül, a megjegyzést a kiolvasó nem tölti ki', async () => {
     invoke.mockResolvedValue({ data: { result: { placed: 12, codes: [], unmapped: ['A fiók nem nyílik', 'a fiók nem nyílik', ''] } }, error: null })
     await takePhoto()
     const readBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Kiolvasás'))
     await click(readBtn!)
     await settle()
-    expect(onPatch).toHaveBeenCalledWith({ placed: 12, note: 'Kijelző: A fiók nem nyílik' })
+    expect(onPatch).toHaveBeenCalledWith({ placed: 12 })
+    expect(onPatch.mock.calls.every(([p]) => !('note' in (p as object)))).toBe(true)
     expect(logged).toEqual([{ text: 'A fiók nem nyílik', text_key: 'a fiok nem nyilik', workspace_id: 'ws-1', stop_id: 'stop-1', box_code: 'AB1234', created_by: 'u-1' }])
     // a kártyán nincs magyarázat: csak a gépi olvasat ténye és az ellenőrzés kérése
     expect(host.textContent).toContain('AI olvasat — nem 100%, ellenőrizd a számokat.')

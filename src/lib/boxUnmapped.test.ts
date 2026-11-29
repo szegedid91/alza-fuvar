@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanUnmapped, groupUnmapped, mergeStopNote, unmappedKey } from './boxUnmapped'
+import { cleanUnmapped, groupUnmapped, unmappedKey } from './boxUnmapped'
 
 describe('unmappedKey / cleanUnmapped', () => {
   it('kis- és nagybetű, ékezet, írásjel nem számít', () => {
@@ -10,19 +10,6 @@ describe('unmappedKey / cleanUnmapped', () => {
     expect(cleanUnmapped(['A fiók nem nyílik', 'a fiók nem nyílik!', '', 'ok', 42, '  Kommunikációs hiba '])).toEqual(['A fiók nem nyílik', 'Kommunikációs hiba'])
     expect(cleanUnmapped(Array.from({ length: 12 }, (_, i) => `üzenet ${i}`))).toHaveLength(8)
     expect(cleanUnmapped(null)).toEqual([])
-  })
-})
-
-describe('mergeStopNote', () => {
-  it('üres megjegyzéshez hozzáfűzi a kijelző üzeneteit', () => {
-    expect(mergeStopNote(null, ['A fiók nem nyílik'])).toBe('Kijelző: A fiók nem nyílik')
-  })
-  it('meglévő megjegyzés megmarad, az új sorok alá kerülnek, ami már benne van, nem duplázódik', () => {
-    const n = mergeStopNote('tele volt\nKijelző: A fiók nem nyílik', ['a fiók nem nyílik!', 'Kommunikációs hiba'])
-    expect(n).toBe('tele volt\nKijelző: A fiók nem nyílik\nKijelző: Kommunikációs hiba')
-  })
-  it('nincs új üzenet → a megjegyzés változatlan', () => {
-    expect(mergeStopNote('valami', [])).toBe('valami')
   })
 })
 

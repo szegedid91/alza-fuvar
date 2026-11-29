@@ -1,6 +1,6 @@
 // A Box-lap képkiolvasásakor talált, egyik mezőhöz sem sorolható kijelző-üzenetek kezelése:
-// a megálló megjegyzésébe kerülnek (a futár és a vezető látja), és egy naplóba, amiből az admin
-// látja, melyik üzenet hányszor fordul elő — ebből derül ki, kell-e rá új mező a lapon.
+// egy naplóba kerülnek, amiből az admin látja, melyik üzenet hányszor fordul elő — ebből derül ki,
+// kell-e rá új mező a lapon. A megálló megjegyzésébe NEM kerülnek: azt csak a futár tölti ki.
 
 // Csoportosító kulcs: kisbetűs, írásjelek nélkül, egy szóközzel
 export function unmappedKey(text: string): string {
@@ -21,15 +21,6 @@ export function cleanUnmapped(items: unknown): string[] {
     if (out.length >= 8) break
   }
   return out
-}
-
-// A megálló megjegyzése kiegészítve a kijelző üzeneteivel — ami már benne van, nem kerül bele még egyszer
-export function mergeStopNote(existing: string | null | undefined, items: string[]): string {
-  const base = (existing ?? '').trim()
-  const have = unmappedKey(base)
-  const add = items.filter((t) => !have.includes(unmappedKey(t))).map((t) => `Kijelző: ${t}`)
-  if (add.length === 0) return base
-  return [base, ...add].filter(Boolean).join('\n')
 }
 
 export interface UnmappedRow { id: string; text: string; text_key: string; box_code: string | null; created_at: string; resolved_at: string | null }

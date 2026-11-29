@@ -57,7 +57,7 @@ export default function UnmappedMessagesCard() {
       </button>
       {open && groups.length > 0 && (
         <div className="stack" style={{ gap: 6 }}>
-          <div className="tiny muted">A kiolvasó ezeket a megálló megjegyzésébe írta. Az „Elintézve” lezárja az üzenet összes eddigi előfordulását; ha újra felbukkan, megint megjelenik itt.</div>
+          <div className="tiny muted">A kiolvasó ezeket a kijelzőn látta, de egyik mezőhöz sem tudta sorolni; a futár megjegyzésébe nem kerülnek be. Az „Elintézve” lezárja az üzenet összes eddigi előfordulását; ha újra felbukkan, megint megjelenik itt.</div>
           {groups.map((g) => (
             <div key={g.key} className="between" style={{ gap: 8, padding: '6px 0', borderTop: '1px solid var(--border)' }}>
               <div style={{ minWidth: 0 }}>

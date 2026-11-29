@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
 import { useWorkspace } from '../context/WorkspaceContext'
 import { useAuth } from '../context/AuthContext'
-import { cleanUnmapped, mergeStopNote, unmappedKey } from '../lib/boxUnmapped'
+import { cleanUnmapped, unmappedKey } from '../lib/boxUnmapped'
 import { signedUrl } from '../lib/photos'
 import { submitNow } from '../lib/outbox'
 import { itemLines, type StopItemLike } from '../lib/boxItems'
@@ -122,12 +122,11 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
         // előtöltés: csak ami kiolvasható volt
         const patch: Partial<BoxStop> = {}
         for (const f of STOP_FIELDS) { const v = result[f.key]; if (typeof v === 'number') (patch as Record<string, number>)[f.key] = v }
-        // a kijelző egyik mezőhöz sem tartozó üzenetei: a megálló megjegyzésébe, és az admin naplójába
+        // a kijelző egyik mezőhöz sem tartozó üzenetei CSAK az admin naplójába kerülnek — a megjegyzést a kiolvasó
+        // nem tölti ki, azt a futár írja, ha akarja
         const unmapped = cleanUnmapped(result.unmapped)
         result.unmapped = unmapped
         if (unmapped.length) {
-          const merged = mergeStopNote(stop.note, unmapped)
-          if (merged !== (stop.note ?? '').trim()) patch.note = merged
           // az admin naplója a háttérben (a hiánya ne akassza meg és ne lassítsa a kiolvasást)
           void Promise.resolve(supabase.from('box_unmapped_messages').insert(unmapped.map((t) => ({
             workspace_id: currentWorkspaceId, stop_id: stop.id, box_code: stop.box_code ?? null, text: t, text_key: unmappedKey(t), created_by: profile?.id ?? null,
@@ -234,7 +233,7 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
       )}
       {ai && (
         <div className="tiny" style={{ padding: '6px 8px', borderRadius: 8, background: 'var(--primary-ghost)' }}>
-          {/* Magyarázat nélkül: csak annyi, hogy gépi olvasat, és át kell nézni (a kijelző-üzenet a megjegyzésben úgyis látszik) */}
+          {/* Magyarázat nélkül: csak annyi, hogy gépi olvasat, és át kell nézni */}
           <strong>AI olvasat</strong> — nem 100%, ellenőrizd a számokat.
         </div>
       )}
