@@ -127,7 +127,7 @@ function PhotoPendingCard({ items }: { items: PendingPhoto[] }) {
 const FLAG_META: Record<string, { icon: IconName; to?: string }> = {
   km: { icon: 'fuel', to: '/riportok' }, geo: { icon: 'map-pin', to: '/tortenet' }, issue: { icon: 'wrench', to: '/hibak' },
   noshow: { icon: 'user', to: '/beosztas-szerkeszto' }, insp: { icon: 'camera', to: '/kepek' }, manual: { icon: 'pencil', to: '/tortenet' },
-  help: { icon: 'bell', to: '/kepek' },
+  help: { icon: 'bell', to: '/kepek' }, claim: { icon: 'map', to: '/beosztas-szerkeszto' },
 }
 
 // Autó körbefotózása becsekkoláskor: munkaterületenként ki-be kapcsolható (csak admin).
@@ -381,6 +381,18 @@ export default function Dashboard() {
           const inspAt = (insp ?? []).filter((i) => i.car_id === c.car_id && i.created_at >= c.inspection_help_requested_at!).map((i) => i.created_at).sort()[0]
           const how = c.inspection_waived_at ? `továbbengedve ${hhmm(c.inspection_waived_at)}` : inspAt ? `utána lefotózta ${hhmm(inspAt)}` : c.checked_out_at ? 'kijelentkezett' : null
           if (how) flags.push({ kind: 'help', text: `Engedélyt kért fotó nélkül ${hhmm(c.inspection_help_requested_at)}: ${who} — ${how}` })
+        }
+      }
+      // nem volt járatra osztva: megérkezéskor az app megkérdezte, melyik járatot viszi (a választás a beosztásba került)
+      const { data: claims } = await supabase.from('route_claims').select('user_id, round, car_id, route_id, created_at').eq('workspace_id', ws).eq('work_date', today).order('created_at')
+      if ((claims?.length ?? 0) > 0) {
+        const { data: rn } = await supabase.from('route_names').select('id, code').eq('workspace_id', ws)
+        const codeOf = new Map((rn ?? []).map((r) => [r.id, r.code]))
+        const claimNames = await resolveNames(claims!.map((c) => c.user_id))
+        for (const c of claims!) {
+          const plate = c.car_id ? carMap.get(c.car_id)?.plate : null
+          const what = c.route_id ? `a(z) ${codeOf.get(c.route_id) ?? '?'} járatot választotta` : 'nem választott járatot'
+          flags.push({ kind: 'claim', text: `Nem volt járatra osztva: ${claimNames[c.user_id] ?? '?'}${plate ? ` (${plate})` : ''}, ${c.round}. kör. ${hhmm(c.created_at)}-kor ${what}` })
         }
       }
       // nyitott autó-hibák

@@ -37,6 +37,8 @@ export default function TestModePanel() {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [withInspection, setWithInspection] = useState(false)
+  // járat nélküli beosztás: megérkezéskor az app megkérdezi, melyik járatot viszed (a vezetők ilyenkor ÉLES értesítést kapnak)
+  const [noRoute, setNoRoute] = useState(false)
   const [realCam, setRealCam] = useState(() => getUseRealCamera())
   const [msg, setMsg] = useState<string | null>(null)
 
@@ -55,7 +57,7 @@ export default function TestModePanel() {
   async function resetDay() {
     setBusy('reset'); setMsg(null)
     try {
-      const { data, error } = await supabase.rpc('test_day_reset' as never, { p_inspection: withInspection } as never)
+      const { data, error } = await supabase.rpc('test_day_reset' as never, (noRoute ? { p_inspection: withInspection, p_no_route: true } : { p_inspection: withInspection }) as never)
       if (error) throw error
       // a készüléken tárolt napi jelölők is törlődnek (elküldött box-lapok, átvitt késés-ok)
       try {
@@ -120,6 +122,10 @@ export default function TestModePanel() {
               <label className="row tiny" style={{ gap: 6, alignItems: 'center' }}>
                 <input type="checkbox" checked={withInspection} onChange={(e) => setWithInspection(e.target.checked)} />
                 az autó-ellenőrzés (fotók) is elölről
+              </label>
+              <label className="row tiny" style={{ gap: 6, alignItems: 'center' }}>
+                <input type="checkbox" checked={noRoute} onChange={(e) => setNoRoute(e.target.checked)} />
+                járat nélküli beosztás (megérkezéskor rákérdez, a vezetők éles értesítést kapnak)
               </label>
               <div className="tiny muted">Törli a tesztfutár mai becsekkolását, jelzéseit, Box-lapját és járat-haladását. Ha mára nincs beosztása, kap egy szabad autót és járatot.</div>
               {msg && <div className="small" style={{ color: AMBER }}>{msg}</div>}

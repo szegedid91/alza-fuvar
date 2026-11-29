@@ -631,6 +631,11 @@ input[type='date'].input {
 }
 @media print { .alarm-overlay { display: none !important; } }
 
+/* ---------- „Melyik járatot viszed?” — nagy gomb járatonként ---------- */
+.route-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.route-pick-btn { flex-direction: column; gap: 2px; min-height: 76px; padding: 8px 4px; width: 100%; }
+.route-pick-code { font-size: 26px; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }
+
 /* ---------- Ki/be kapcsoló ---------- */
 .switch {
   position: relative; flex-shrink: 0; width: 54px; height: 32px; padding: 0; border-radius: 999px;

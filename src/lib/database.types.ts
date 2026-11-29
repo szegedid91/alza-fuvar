@@ -3011,6 +3011,39 @@ export type Database = {
           },
         ]
       }
+      route_claims: {
+        Row: {
+          car_id: string | null
+          created_at: string
+          id: string
+          round: number
+          route_id: string | null
+          user_id: string
+          work_date: string
+          workspace_id: string
+        }
+        Insert: {
+          car_id?: string | null
+          created_at?: string
+          id?: string
+          round: number
+          route_id?: string | null
+          user_id: string
+          work_date: string
+          workspace_id: string
+        }
+        Update: {
+          car_id?: string | null
+          created_at?: string
+          id?: string
+          round?: number
+          route_id?: string | null
+          user_id?: string
+          work_date?: string
+          workspace_id?: string
+        }
+        Relationships: []
+      }
       route_handovers: {
         Row: {
           created_at: string
@@ -3211,6 +3244,8 @@ export type Database = {
         Returns: Json
       }
       takeover_candidates: { Args: never; Returns: Json }
+      route_question: { Args: never; Returns: Json }
+      claim_route: { Args: { p_route_id: string | null }; Returns: Json }
       storage_workspace_ok: { Args: { objname: string }; Returns: boolean }
       tick_inspection_reminders: { Args: never; Returns: undefined }
       tick_photo_missing_alerts: { Args: never; Returns: undefined }

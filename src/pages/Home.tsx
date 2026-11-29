@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import { Link } from 'react-router'
 import { useAuth } from '../context/AuthContext'
 import { useWorkspace } from '../context/WorkspaceContext'
-import { useToday } from '../hooks/useToday'
+import { useToday, todayIsBox } from '../hooks/useToday'
 import { isCrewRole } from '../lib/labels'
 import TodayStepper from '../components/TodayStepper'
 import ParkCarButton from '../components/ParkCarButton'
@@ -23,6 +24,8 @@ import { supabase } from '../lib/supabase'
 import HelpSessionsCard from '../components/HelpSessionsCard'
 import WaiverRequest from '../components/WaiverRequest'
 import { inspectionPending } from '../lib/inspectionRule'
+import { useRouteQuestion } from '../hooks/useRouteQuestion'
+import RouteQuestion from '../components/RouteQuestion'
 import { useFuelGate } from '../hooks/useDayEnd'
 import { DestNavPrompt } from '../components/NavPromptOverlay'
 
@@ -55,6 +58,13 @@ export default function Home() {
   const roundsOver = !!todayStatus && !!myRoutes && allRoundsDone(myRoutes.length, todayStatus)
   // Zár: van mai becsekkolás, de nincs kész ellenőrzés és nincs vezetői engedély
   const inspectionLocked = isCrew && inspectionPending(today)
+
+  // „Melyik járatot viszed?” — megérkezés után, kiindulás előtt, Box-napon: ha a mostani körre nincs járat a beosztásban,
+  // a futár választ (a vezetők értesítést kapnak). Amíg a kérdés él, a jelzés-kártya (Kiindultam) nem látszik.
+  const [routeSkipped, setRouteSkipped] = useState(false)
+  const canAskRoute = isCrew && !inspectionLocked && !!today?.checkin && !today.checkin.checked_out_at && arrived && !departed && todayIsBox(today) && !routeSkipped
+  const { data: routeQ } = useRouteQuestion(canAskRoute)
+  const askRoute = canAskRoute && routeQ?.ask === true
 
   // Vezetőnek: túl sokan egy autón — ezt rendezni kell, a kezdőlapon is kiemeljük
   const { data: conflicts } = useCrewConflicts(isManagerOrAdmin)
@@ -143,7 +153,8 @@ export default function Home() {
       {isCrew && !!today?.checkin && !today.checkin.checked_out_at && <DestNavPrompt />}
       {/* Kiindulás után a járat felül; előtte (megérkezés után) a jelzések vannak felül */}
       {isCrew && !inspectionLocked && !!today?.checkin && !roundsOver && arrived && departed && <RouteCard active />}
-      {isCrew && !inspectionLocked && !!today?.checkin && !today.checkin.checked_out_at && !(settled && !today.checkin.checked_out_at) && <StatusCard roundsOver={roundsOver} onRoute={departed && (myRoutes?.length ?? 0) > 0} />}
+      {askRoute && routeQ && <RouteQuestion question={routeQ} onSkip={() => setRouteSkipped(true)} />}
+      {isCrew && !inspectionLocked && !!today?.checkin && !today.checkin.checked_out_at && !(settled && !today.checkin.checked_out_at) && !askRoute && <StatusCard roundsOver={roundsOver} onRoute={departed && (myRoutes?.length ?? 0) > 0} />}
       {isCrew && !inspectionLocked && !!today?.checkin && !roundsOver && arrived && !departed && <RouteCard active={false} />}
       {/* Járat átvétele menet közben: ha ezen az autón más járata fut, vagy egy kolléga járatát kell tovább vinni */}
       {isCrew && !inspectionLocked && !!today?.checkin && !today.checkin.checked_out_at && <RouteTakeover />}
