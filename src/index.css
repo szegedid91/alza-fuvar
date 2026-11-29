@@ -647,19 +647,20 @@ input[type='date'].input {
 .diff-thumbs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .diff-thumbs > div { min-width: 0; overflow: hidden; }
 .diff-thumbs .link-btn { display: block; width: 100%; padding: 2px 0; min-height: 0; text-align: center; }
-/* „Eltérés fotó”: a fotó után teljes képernyős választó — fent a kép, alatta nagy gombok a fajtákkal */
-.diff-pick {
-  position: fixed; inset: 0; z-index: 320; background: var(--bg); overflow-y: auto;
-  display: flex; flex-direction: column; gap: 12px;
-  padding: calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 14px);
+/* „Eltérés fotó”: a kamera képe alatt a fajták gombjai az exponáló gombok (egy koppintás = fotó + fajta) */
+.diff-cam-foot { padding: 10px 12px calc(14px + env(safe-area-inset-bottom)); background: rgba(0,0,0,0.75); display: flex; flex-direction: column; gap: 8px; }
+.diff-cam-hint { color: #e7edf6; font-size: 13px; text-align: center; }
+.diff-cam-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.diff-cam-btn { min-height: 62px; font-size: 15px; line-height: 1.2; padding: 8px 10px; white-space: normal; width: 100%; }
+.diff-cam-foot .btn.ghost { color: #e7edf6; border-color: rgba(255,255,255,0.4); }
+.diff-cam-foot .btn:disabled { opacity: 0.45; }
+.diff-cam-flash { position: absolute; inset: 0; z-index: 3; background: #fff; opacity: 0.55; pointer-events: none; }
+.diff-cam-last {
+  position: absolute; z-index: 4; left: 12px; right: 12px; bottom: 12px;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  background: rgba(21,128,61,0.94); color: #fff; font-weight: 700; font-size: 16px;
+  padding: 10px 12px; border-radius: 12px; text-align: center;
 }
-.diff-pick-photo { width: 100%; max-height: 34vh; object-fit: contain; border-radius: var(--radius-sm); background: #000; flex-shrink: 0; }
-.diff-pick-title { font-size: 20px; font-weight: 800; text-align: center; }
-.diff-pick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.diff-pick-btn { min-height: 58px; font-size: 15px; line-height: 1.2; padding: 8px 10px; white-space: normal; width: 100%; }
-.diff-pick-done { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; color: var(--success); }
-.diff-pick-done .small, .diff-pick-done .tiny, .diff-pick-done .diff-pick-title { color: var(--text); }
-.diff-pick-done .tiny { color: var(--text-dim); }
 .route-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 .route-pick-btn { flex-direction: column; gap: 2px; min-height: 76px; padding: 8px 4px; width: 100%; }
 .route-pick-code { font-size: 26px; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }
