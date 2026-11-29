@@ -29,3 +29,40 @@ export function fieldPhotoList(byField: Record<string, FieldPhoto[]> | undefined
     .sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99))
     .flatMap((field) => byField[field].filter((p) => !!p.storage_path).map((p) => ({ field, short: fieldShort(field), path: p.storage_path!, id: p.id })))
 }
+
+// ---- Küldés a csoportba: az eltérés-fotók a kijelzőfotók UTÁN mennek, fajtánként egymás mellett ----
+
+// A most készült képek a memóriában (a megosztást a böngéző csak koppintásra engedi, letöltésre várni akkor már nem lehet;
+// a sorban álló, még fel nem töltött kép pedig máshonnan nem is érhető el). A legrégebbiek kiesnek, hogy ne nőjön a végtelenbe.
+const MAX_REMEMBERED = 60
+const blobs = new Map<string, { stopId: string; field: string; blob: Blob }>()
+export function rememberFieldBlob(id: string, stopId: string, field: string, blob: Blob): void {
+  blobs.delete(id); blobs.set(id, { stopId, field, blob })
+  while (blobs.size > MAX_REMEMBERED) { const oldest = blobs.keys().next().value; if (oldest === undefined) break; blobs.delete(oldest) }
+}
+export const forgetFieldBlob = (id: string): void => { blobs.delete(id) }
+export const fieldBlob = (id: string): Blob | null => blobs.get(id)?.blob ?? null
+export const hasFieldBlob = (id: string): boolean => blobs.has(id)
+// egy megálló helyben meglévő képei (a még sorban állók is)
+export function localFieldShots(stopId: string): { id: string; field: string }[] {
+  return [...blobs.entries()].filter(([, v]) => v.stopId === stopId).map(([id, v]) => ({ id, field: v.field }))
+}
+
+// A megosztás sorrendje: a számlálók sorrendjében, fajtánként csoportosítva; a mentett és a helyben lévő kép nem duplázódik
+export function fieldShareOrder(byField: Record<string, FieldPhoto[]> | undefined, local: { id: string; field: string }[]): { id: string; field: string }[] {
+  const all = new Map<string, string>()
+  for (const [field, list] of Object.entries(byField ?? {})) for (const p of list) all.set(p.id, field)
+  for (const l of local) if (!all.has(l.id)) all.set(l.id, l.field)
+  const order = STOP_FIELDS.map((f) => f.key as string)
+  const rank = (f: string) => { const i = order.indexOf(f); return i < 0 ? 99 : i }
+  return [...all.entries()].map(([id, field]) => ({ id, field })).sort((a, b) => rank(a.field) - rank(b.field))
+}
+
+// A csoportüzenet sora a képek sorrendjében: „Eltérés-fotók: Túlméretes, nem fér be 2 db · Ne helyezd be 1 db” — ebből látszik, melyik kép mi
+export function fieldPhotoLine(list: { field: string }[]): string | null {
+  if (list.length === 0) return null
+  const counts = new Map<string, number>()
+  for (const p of list) counts.set(p.field, (counts.get(p.field) ?? 0) + 1)
+  const name = (f: string) => STOP_FIELDS.find((x) => x.key === f)?.msg ?? f
+  return `Eltérés-fotók: ${[...counts.entries()].map(([f, n]) => `${name(f)} ${n} db`).join(' · ')}`
+}

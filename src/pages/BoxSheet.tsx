@@ -635,7 +635,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
       </div>
 
       <StopPhotos ref={photosRef} fill stop={stop} boxLabel={`${stop.box_code ? stop.box_code + ' · ' : ''}${name}`} boxAddress={box?.address ?? null}
-        courierName={courierName} onPatch={onPatch} items={items ?? []} seqLabel={seqLabel} onSent={markSent} />
+        courierName={courierName} onPatch={onPatch} items={items ?? []} seqLabel={seqLabel} fieldPhotos={fieldPhotos} onSent={markSent} />
 
       <NumField big label="Behelyezett csomag (db)" value={stop.placed} resetKey={resetKey} onCommit={(v) => onPatch({ [placed.key]: v })} highlight />
 
@@ -765,7 +765,7 @@ function StopRow({ stop, index, isLast, focus = false, box, courierName, onPatch
       {open && !readOnly && (
         <>
           {/* Fotó a box kijelzőjéről LEGFELÜL — egyből elérhető, nem kell a számok alá görgetni */}
-          <StopPhotos stop={stop} boxLabel={`${stop.box_code ? stop.box_code + ' · ' : ''}${stop.box_name ?? box?.name ?? ''}`} boxAddress={box?.address ?? null} courierName={courierName} onPatch={onPatch} items={items ?? []} seqLabel={seqLabel} />
+          <StopPhotos stop={stop} boxLabel={`${stop.box_code ? stop.box_code + ' · ' : ''}${stop.box_name ?? box?.name ?? ''}`} boxAddress={box?.address ?? null} courierName={courierName} onPatch={onPatch} items={items ?? []} seqLabel={seqLabel} fieldPhotos={fieldPhotos} />
           <div className="diff-grid">
             {STOP_FIELDS.map((f) => (
               <div key={f.key} className="diff-cell">

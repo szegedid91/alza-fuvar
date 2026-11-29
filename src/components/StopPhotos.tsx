@@ -11,6 +11,7 @@ import { sharePhotos, canShareFiles, openWhatsApp } from '../lib/groupMessage'
 import { STOP_FIELDS, stopMessageLines, type BoxStop, type StopNumKey } from '../lib/boxSheet'
 import { toast } from '../lib/toast'
 import { MAX_STOP_PHOTOS, aiPhotoPaths, photoLabel } from '../lib/stopPhotos'
+import { fieldBlob, fieldPhotoLine, fieldShareOrder, hasFieldBlob, localFieldShots, rememberFieldBlob, type FieldPhoto } from '../lib/stopFieldPhotos'
 import PhotoSlot, { type CapturedPhoto } from './PhotoSlot'
 import CameraCapture from './CameraCapture'
 import PhotoThumb from './PhotoThumb'
@@ -33,10 +34,12 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
   stop: BoxStop; boxLabel: string; boxAddress?: string | null; courierName: string; onPatch: (patch: Partial<BoxStop>) => void
   // csomagszintű eltérések (a csoportüzenetbe soronként) és a box sorszáma a járaton (n/of)
   items?: StopItemLike[]; seqLabel?: string | null
+  // az eltérés-számlálók mellé készített képek: a kijelzőfotókkal EGYÜTT mennek a csoportba, fajtánként egymás után
+  fieldPhotos?: Record<string, FieldPhoto[]>
   fill?: boolean; onSent?: () => void
   // readOnly: a lezárt napon csak a mentett fotók látszanak — új fotó, kiolvasás és küldés nincs
   readOnly?: boolean
-}>(function StopPhotos({ stop, boxLabel, boxAddress, courierName, onPatch, items = [], seqLabel = null, fill = false, onSent, readOnly = false }, ref) {
+}>(function StopPhotos({ stop, boxLabel, boxAddress, courierName, onPatch, items = [], seqLabel = null, fieldPhotos, fill = false, onSent, readOnly = false }, ref) {
   const { currentWorkspaceId } = useWorkspace()
   const { profile } = useAuth()
   const qc = useQueryClient()
@@ -81,6 +84,28 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved])
   const savedPaths = (saved ?? []).map((sp) => sp.storage_path).filter((x): x is string => !!x)
+
+  // Az eltérés-fotók blobjai is előre: ami ebben a menetben készült, az a memóriában van; a korábbit letöltjük
+  const fieldKey = Object.values(fieldPhotos ?? {}).flat().map((p) => p.id).join(',')
+  useEffect(() => {
+    if (readOnly) return
+    let cancelled = false
+    void (async () => {
+      for (const [field, list] of Object.entries(fieldPhotos ?? {})) {
+        for (const p of list) {
+          if (!p.storage_path || hasFieldBlob(p.id)) continue
+          try {
+            const url = await signedUrl(p.storage_path, 600)
+            if (!url) continue
+            const r = await fetch(url)
+            if (r.ok && !cancelled) rememberFieldBlob(p.id, stop.id, field, await r.blob())
+          } catch { /* egy hiányzó kép ne akassza meg a többit */ }
+        }
+      }
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fieldKey, readOnly])
   const hasAny = taken.length > 0 || savedPaths.length > 0
 
   // 1) feltöltés + AI-kiolvasás (a frissen készített és a korábban feltöltött képekből együtt)
@@ -152,9 +177,13 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
       // Első sor: box, cím, idő, név — alatta soronként a számok, végül a megjegyzés
       const head = [seqLabel ? `${seqLabel}. box` : null, boxLabel, boxAddress, new Date().toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' }), courierName].filter((x): x is string => !!x).join(' – ')
       const lines = [head, ...stopMessageLines(stop), ...itemLines(items)]
+      // az eltérés-fotók a kijelzőfotók után, fajtánként csoportosítva; a szöveg egy sora megmondja, melyikből hány van
+      const diffShots = fieldShareOrder(fieldPhotos, localFieldShots(stop.id)).map((p) => ({ ...p, blob: fieldBlob(p.id) })).filter((p): p is { id: string; field: string; blob: Blob } => !!p.blob)
+      const diffLine = fieldPhotoLine(diffShots)
+      if (diffLine) lines.push(diffLine)
       if (stop.note) lines.push(`Megjegyzés: ${stop.note}`)
       const text = lines.join('\n')
-      const blobs = [...taken.map((p) => p.blob), ...savedPaths.filter((sp) => !taken.some((p) => p.path === sp)).map((sp) => savedBlobs[sp]).filter((b): b is Blob => !!b)]
+      const blobs = [...taken.map((p) => p.blob), ...savedPaths.filter((sp) => !taken.some((p) => p.path === sp)).map((sp) => savedBlobs[sp]).filter((b): b is Blob => !!b), ...diffShots.map((p) => p.blob)]
       // fotó nélkül (vagy ha a készülék nem tud képet átadni): a kész szöveg megy a WhatsAppba
       if (blobs.length === 0 || !shareOk) { openWhatsApp(text); return 'shared' as ShareResult }
       const res = await sharePhotos(blobs, text, `box-${stop.box_code ?? 'foto'}`)

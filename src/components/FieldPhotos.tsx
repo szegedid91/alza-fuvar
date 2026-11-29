@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { submitNow } from '../lib/outbox'
 import { toast } from '../lib/toast'
 import { errMsg } from '../lib/errors'
-import type { FieldPhoto } from '../lib/stopFieldPhotos'
+import { forgetFieldBlob, rememberFieldBlob, type FieldPhoto } from '../lib/stopFieldPhotos'
 import CameraCapture from './CameraCapture'
 import PhotoThumb from './PhotoThumb'
 import ConfirmButton from './ConfirmButton'
@@ -39,11 +39,11 @@ export default function FieldPhotos({ stopId, field, label, photos }: { stopId: 
       setLocal((p) => p.map((x) => (x.id === shot.id ? { ...x, queued: true } : x)))
       toast.info('Nincs net — a fotó sorba állt, kapcsolatnál felmegy.')
     },
-    onError: (e, shot) => { setLocal((p) => p.filter((x) => x.id !== shot.id)); toast.error(errMsg(e, 'A fotó mentése nem sikerült')) },
+    onError: (e, shot) => { forgetFieldBlob(shot.id); setLocal((p) => p.filter((x) => x.id !== shot.id)); toast.error(errMsg(e, 'A fotó mentése nem sikerült')) },
   })
   const remove = useMutation({
     mutationFn: async (id: string) => { const { error } = await supabase.from('box_stop_field_photos').delete().eq('id', id); if (error) throw error },
-    onSuccess: (_d, id) => { setLocal((p) => p.filter((x) => x.id !== id)); invalidate() },
+    onSuccess: (_d, id) => { forgetFieldBlob(id); setLocal((p) => p.filter((x) => x.id !== id)); invalidate() },
     onError: (e) => toast.error(errMsg(e, 'A törlés nem sikerült')),
   })
 
@@ -75,7 +75,7 @@ export default function FieldPhotos({ stopId, field, label, photos }: { stopId: 
       )}
       {cam && (
         <CameraCapture title={`${label} — fotó`} onCancel={() => setCam(false)}
-          onCapture={(blob, url) => { const id = crypto.randomUUID(); setLocal((p) => [...p, { id, url }]); setCam(false); add.mutate({ id, blob }) }} />
+          onCapture={(blob, url) => { const id = crypto.randomUUID(); rememberFieldBlob(id, stopId, field, blob); setLocal((p) => [...p, { id, url }]); setCam(false); add.mutate({ id, blob }) }} />
       )}
     </div>
   )

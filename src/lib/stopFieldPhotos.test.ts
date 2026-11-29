@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countFieldPhotos, fieldPhotoList, fieldShort, groupFieldPhotos } from './stopFieldPhotos'
+import { countFieldPhotos, fieldBlob, fieldPhotoLine, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, rememberFieldBlob } from './stopFieldPhotos'
 
 const row = (id: string, stop: string, field: string, path: string | null = `p/${id}.jpg`) => ({ id, stop_id: stop, field, storage_path: path })
 
@@ -23,5 +23,27 @@ describe('eltérés-fotók a Box-lapon', () => {
   it('ismeretlen fajta a saját kulcsával látszik', () => {
     expect(fieldShort('valami')).toBe('valami')
     expect(fieldShort('nf')).toBe('NF')
+  })
+})
+
+describe('eltérés-fotók küldése a csoportba', () => {
+  it('fajtánként csoportosítva, a számlálók sorrendjében; a mentett és a helyben lévő kép nem duplázódik', () => {
+    const g = groupFieldPhotos([row('1', 's1', 'do_not_place'), row('2', 's1', 'oversize'), row('3', 's1', 'do_not_place')])
+    const list = fieldShareOrder(g.s1, [{ id: '3', field: 'do_not_place' }, { id: '9', field: 'oversize' }])
+    expect(list).toEqual([{ id: '2', field: 'oversize' }, { id: '9', field: 'oversize' }, { id: '1', field: 'do_not_place' }, { id: '3', field: 'do_not_place' }])
+    expect(fieldPhotoLine(list)).toBe('Eltérés-fotók: Túlméretes, nem fér be 2 db · Ne helyezd be 2 db')
+    expect(fieldPhotoLine([])).toBeNull()
+    expect(fieldShareOrder(undefined, [])).toEqual([])
+  })
+  it('a most készült kép megmarad a memóriában a megosztáshoz, törléskor kikerül', () => {
+    const b = new Blob(['x'], { type: 'image/jpeg' })
+    rememberFieldBlob('k1', 'sA', 'nf', b)
+    rememberFieldBlob('k2', 'sB', 'nf', b)
+    expect(fieldBlob('k1')).toBe(b)
+    expect(localFieldShots('sA')).toEqual([{ id: 'k1', field: 'nf' }])
+    forgetFieldBlob('k1')
+    expect(fieldBlob('k1')).toBeNull()
+    expect(localFieldShots('sA')).toEqual([])
+    forgetFieldBlob('k2')
   })
 })
