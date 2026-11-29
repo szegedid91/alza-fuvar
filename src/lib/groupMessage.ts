@@ -83,6 +83,31 @@ export async function sharePhotos(blobs: Blob[], text: string, baseName: string)
   }
 }
 
+// Jelzés küldése a telefon megosztás-menüjén át, a kész szöveggel és (ha vannak) a képekkel.
+// Ez azért jobb a WhatsApp közvetlen megnyitásánál, mert a WhatsAppban elküldve a telefon MAGÁTÓL visszalép az appba
+// (közvetlen megnyitásnál a futárnak kell visszaváltania), és képet is csak így lehet átadni.
+// MINDIG a koppintáson belül kell hívni. Ha a készülék nem tud megosztani, a WhatsApp közvetlenül nyílik a szöveggel.
+// Visszaadja, hogyan ment: 'shared' (megosztás-menü), 'cancelled' (a futár bezárta), 'direct' (közvetlen megnyitás).
+export async function shareToGroup(blobs: Blob[], text: string, baseName: string, deps: { nav?: Pick<Navigator, 'share' | 'canShare'>; direct?: (text: string) => void; photos?: typeof sharePhotos } = {}): Promise<'shared' | 'cancelled' | 'direct'> {
+  const direct = deps.direct ?? openWhatsApp
+  if (blobs.length > 0) {
+    const res = await (deps.photos ?? sharePhotos)(blobs, text, baseName)
+    if (res !== 'unsupported') return res
+    direct(text)
+    return 'direct'
+  }
+  // csak szöveg
+  if (import.meta.env.DEV && TEST_MODE && !deps.nav) { testLog('whatsapp', 'Ez menne a WhatsApp-csoportba', text); return 'shared' }
+  const nav = deps.nav ?? (typeof navigator !== 'undefined' ? navigator : undefined)
+  if (nav && typeof nav.share === 'function') {
+    try { await nav.share({ text }); return 'shared' } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') return 'cancelled'
+    }
+  }
+  direct(text)
+  return 'direct'
+}
+
 const dt = (d: Date) =>
   `${d.toLocaleDateString('hu-HU', { year: 'numeric', month: '2-digit', day: '2-digit' })} ${d.toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' })}`
 

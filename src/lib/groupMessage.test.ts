@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { isPhone, openWhatsApp, waUrl, whatsappSchemeUrl } from './groupMessage'
+import { isPhone, openWhatsApp, shareToGroup, waUrl, whatsappSchemeUrl } from './groupMessage'
 
 describe('WhatsApp megnyitása', () => {
   it('a séma és a webes link ugyanazt a szöveget viszi', () => {
@@ -50,5 +50,37 @@ describe('WhatsApp megnyitása', () => {
     expect(isPhone('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari', 5)).toBe(true) // iPad „asztali” módban
     expect(isPhone('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130', 0)).toBe(false)
     expect(isPhone('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130', 0)).toBe(false)
+  })
+})
+
+describe('shareToGroup — jelzés a megosztás-menün át (küldés után a telefon visszalép az appba)', () => {
+  const img = new Blob(['x'], { type: 'image/jpeg' })
+  it('képekkel a megosztás-menü megy; ha a készülék nem tud képet átadni, a WhatsApp közvetlenül nyílik a szöveggel', async () => {
+    const direct = vi.fn()
+    const photos = vi.fn(async () => 'shared' as const)
+    expect(await shareToGroup([img, img], 'Elszámoltam', 'elszamolas', { direct, photos })).toBe('shared')
+    expect(photos).toHaveBeenCalledWith([img, img], 'Elszámoltam', 'elszamolas')
+    expect(direct).not.toHaveBeenCalled()
+    expect(await shareToGroup([img], 'Elszámoltam', 'elszamolas', { direct, photos: async () => 'unsupported' })).toBe('direct')
+    expect(direct).toHaveBeenCalledWith('Elszámoltam')
+    // ha a futár bezárja a megosztás-menüt, nem nyílik helyette semmi
+    direct.mockClear()
+    expect(await shareToGroup([img], 'Elszámoltam', 'elszamolas', { direct, photos: async () => 'cancelled' })).toBe('cancelled')
+    expect(direct).not.toHaveBeenCalled()
+  })
+  it('kép nélkül a szöveg megy a megosztás-menün át; ha az nincs, a WhatsApp közvetlenül nyílik', async () => {
+    const direct = vi.fn()
+    const share = vi.fn(async () => undefined)
+    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, nav: { share, canShare: () => true } })).toBe('shared')
+    expect(share).toHaveBeenCalledWith({ text: 'Elszámoltam' })
+    expect(direct).not.toHaveBeenCalled()
+    // megszakítás: nem nyílik helyette semmi
+    const abort = Object.assign(new Error('megszakítva'), { name: 'AbortError' })
+    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, nav: { share: async () => { throw abort }, canShare: () => true } })).toBe('cancelled')
+    expect(direct).not.toHaveBeenCalled()
+    // a megosztás nem megy (régi böngésző / hiba): közvetlen megnyitás
+    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, nav: { share: async () => { throw new Error('nem megy') }, canShare: () => false } })).toBe('direct')
+    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, nav: {} as never })).toBe('direct')
+    expect(direct).toHaveBeenCalledTimes(2)
   })
 })

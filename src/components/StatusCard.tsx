@@ -5,7 +5,7 @@ import { useWorkspace } from '../context/WorkspaceContext'
 import { useToday } from '../hooks/useToday'
 import { recordStatusEvent } from '../lib/statusEvents'
 import { toast } from '../lib/toast'
-import { groupTarget, statusText, STATUS_META, type StatusKind, openWhatsApp } from '../lib/groupMessage'
+import { groupTarget, statusText, STATUS_META, type StatusKind, openWhatsApp, shareToGroup } from '../lib/groupMessage'
 import { submitNow, enqueue, flushOutbox } from '../lib/outbox'
 import MultiShotCamera from './MultiShotCamera'
 import { useState, useEffect } from 'react'
@@ -69,14 +69,17 @@ export default function StatusCard({ roundsOver = false, onRoute = false }: { ro
 
   // Elszámolás fotóval: a „Küldés” koppintáson belül nyílik a megosztás-menü
   // (a böngésző csak érintésre engedi) — ezért ELŐBB a megosztás indul, és csak
-  // utána, párhuzamosan a rögzítés + feltöltés
+  // utána, párhuzamosan a rögzítés + feltöltés. A fotók a szöveggel együtt mennek a csoportba.
   function sendSettle(blobs: Blob[], posters: (Blob | undefined)[] = []) {
     if (!currentWorkspaceId || !profile) return
     const at = new Date()
     const text = statusText('settled', at, name, route)
     setSettleCamera(false)
-    // A visszáru fotói és videói CSAK az appban maradnak (bizonyíték a vezetőknek) — a csoportba csak a jelzés szövege megy
-    openWhatsApp(text)
+    // A visszáru FOTÓI a jelzés szövegével együtt mennek a csoportba, a telefon megosztás-menüjén át: a WhatsAppban
+    // elküldve a telefon magától visszalép az appba (a közvetlen megnyitásnál a futárnak kellett visszaváltania).
+    // A VIDEÓK csak az appban maradnak (nagyok, és nem minden telefon videóját fogadja a WhatsApp) — a vezetők ott látják.
+    // A megosztás a koppintáson belül indul, a rögzítés és a feltöltés párhuzamosan megy.
+    void shareToGroup(blobs.filter((b) => !b.type.startsWith('video/')), text, 'elszamolas')
     void (async () => {
       try {
         // A jelzés és MINDEN felvétel azonnal a telefon tárába (a helyi sorba) kerül — csak utána indul a feltöltés.
@@ -209,7 +212,7 @@ export default function StatusCard({ roundsOver = false, onRoute = false }: { ro
         </button>
       )}
       {settleCamera && (
-        <MultiShotCamera video title="Elszámolás — visszáru" sendLabel="Kész — elszámolok" confirm={{ question: 'Minden visszahozott csomag rajta van a felvételeken?', no: 'Még fotózok / videózok', yes: 'Igen, megvan minden — elszámolok' }} hint="Fotózd vagy videózd le az ÖSSZES visszahozott csomagot — mindegyik látszódjon. Ez igazolja, hogy visszakerült a raktárba. Ha nem jött vissza semmi, az üres rakteret fotózd le. A felvétel csak az appba kerül." onCancel={() => setSettleCamera(false)} onSend={sendSettle} />
+        <MultiShotCamera video title="Elszámolás — visszáru" sendLabel="Kész — elszámolok" confirm={{ question: 'Minden visszahozott csomag rajta van a felvételeken?', no: 'Még fotózok / videózok', yes: 'Igen, megvan minden — elszámolok' }} hint="Fotózd vagy videózd le az ÖSSZES visszahozott csomagot — mindegyik látszódjon. Ez igazolja, hogy visszakerült a raktárba. Ha nem jött vissza semmi, az üres rakteret fotózd le. A fotók a csoportba is mennek, a videó csak az appba kerül." onCancel={() => setSettleCamera(false)} onSend={sendSettle} />
       )}
 
       {roundsOver && (
