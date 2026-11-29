@@ -1,65 +1,68 @@
-import { fieldBlob, fieldMsg, type DiffGroup } from './stopFieldPhotos'
+import { bumpFieldShots, fieldBlob, type DiffGroup } from './stopFieldPhotos'
 
-// Összefűzött eltérés-kép a csoportba: egy képen FEJLÉC (fajta, box kódja, futár neve) és alatta legfeljebb KÉT fotó.
-// A WhatsApp a képeket egyenként küldi, két kép közé beférhet más üzenete — külön kártyával a felirat így elválhatna
-// a fotóktól. Összefűzve a felirat és a fotó egy kép: nem tud szétszakadni, és magában is beazonosítható.
-// Két fotónál több azért nem kerül egy képre, mert a WhatsApp kb. 1600 képpontra kicsinyít, és olvashatatlan lenne.
-// Az appban tárolt eredeti képek változatlanok.
+// Összefűzött eltérés-kép a csoportba: egy eltérés-fajta fotói EGY képpé rakva (fejléc és felirat nélkül).
+// A csoportban a futárok esetenként egy buborékot küldenek: kép(ek) + alatta rövid szöveg (box neve + fajta).
+// Az appból megosztva a WhatsApp a szöveget csak EGY képhez köti — ezért egy fajta = egy kép + a szöveg: így a fotók
+// és a szöveg egy buborék, nem tud szétszakadni, és más üzenete sem ékelődhet közé. A szöveg valódi WhatsApp-szöveg
+// (nem a képre írt felirat), ezért semmi nem takarja ki. Az appban tárolt eredeti képek változatlanok.
 
-export const SHEET_MAX = 2 // ennyi fotó egy összefűzött képen
+export const SHEET_MAX = 4 // ennyi fotó kerül legfeljebb egy képre (ennél többnél olvashatatlanul kicsik lennének)
 const TARGET = 1920 // a kész kép hosszabb oldala
 const GAP = 0.012 // a fotók közti rés a szélességhez képest
-const HEAD = 0.11 // a fejléc magassága a szélességhez képest
 
-// egy fajta képei kettesével: [a,b,c,d,e] → [[a,b],[c,d],[e]]
-export function chunkPairs<T>(list: T[], size = SHEET_MAX): T[][] {
+// egy fajta fotói négyesével: [a,b,c,d,e] → [[a,b,c,d],[e]]
+export function chunk<T>(list: T[], size = SHEET_MAX): T[][] {
   const out: T[][] = []
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
   return out
 }
 
-// „3–4. kép, összesen 5” — hányadik képek vannak ezen a lapon; ha minden egy lapon van: „2 kép”
-export function partLabel(from: number, count: number, total: number): string {
-  if (count >= total) return total === 1 ? '1 kép' : `${total} kép`
-  return count === 1 ? `${from}. kép, összesen ${total}` : `${from}–${from + count - 1}. kép, összesen ${total}`
+// n fotó sorokra bontása úgy, hogy egy sorban 1 vagy 2 fotó áll (a sorrend megmarad): 3 → [1,1,1], [1,2], [2,1]
+function rowSplits(n: number): number[][] {
+  if (n === 0) return [[]]
+  const out: number[][] = []
+  for (const k of [1, 2]) if (k <= n) for (const rest of rowSplits(n - k)) out.push([k, ...rest])
+  return out
 }
 
-export interface SheetPlan { W: number; H: number; head: number; cells: { x: number; y: number; w: number; h: number }[]; layout: 'single' | 'row' | 'column' }
+export interface SheetPlan { W: number; H: number; rows: number[]; cells: { x: number; y: number; w: number; h: number }[] }
 
-// Elrendezés: két fotó vagy EGYMÁS MELLÉ kerül (egyforma magasra), vagy EGYMÁS ALÁ (egyforma szélesre) — az nyer,
-// amelyikkel a fotók a kész képen nagyobbak maradnak (két álló kép egymás mellé, két fekvő egymás alá kerül).
+// Elrendezés: a fotók sorokba kerülnek (soronként 1 vagy 2, a sor a teljes szélességet kitölti, az arányok megmaradnak).
+// Az a felosztás nyer, amelyikkel a fotók a kész képen a legnagyobbak maradnak — két álló kép egymás mellé,
+// két fekvő egymás alá, négy álló 2×2-be kerül.
 export function planSheet(sizes: { w: number; h: number }[], target = TARGET): SheetPlan {
-  const scale = (W: number, H: number, head: number, cells: SheetPlan['cells'], layout: SheetPlan['layout']): SheetPlan => {
-    const s = target / Math.max(W, H)
-    const r = (n: number) => Math.round(n * s)
-    return { W: r(W), H: r(H), head: r(head), cells: cells.map((c) => ({ x: r(c.x), y: r(c.y), w: r(c.w), h: r(c.h) })), layout }
-  }
-  const area = (p: SheetPlan) => p.cells.reduce((a, c) => a + c.w * c.h, 0)
   const U = 1000
   const gap = U * GAP
-  // a fejléc a szélességhez igazodik, de magas (álló) képnél sem lehet a kép magasságához képest túl keskeny
-  const headFor = (bodyH: number) => Math.max(U * HEAD, bodyH * 0.085)
-  const [a, b] = sizes
-  if (!b) { const h1 = (U * a.h) / a.w; const head = headFor(h1); return scale(U, head + h1, head, [{ x: 0, y: head, w: U, h: h1 }], 'single') }
-  // egymás mellett: közös magasság, a szélességek az arányok szerint
-  const ra = a.w / a.h
-  const rb = b.w / b.h
-  const hh = (U - gap) / (ra + rb)
-  const headR = headFor(hh)
-  const row = scale(U, headR + hh, headR, [{ x: 0, y: headR, w: ra * hh, h: hh }, { x: ra * hh + gap, y: headR, w: rb * hh, h: hh }], 'row')
-  // egymás alatt: közös szélesség
-  const ha = U / ra
-  const hb = U / rb
-  const headC = headFor(ha + gap + hb)
-  const column = scale(U, headC + ha + gap + hb, headC, [{ x: 0, y: headC, w: U, h: ha }, { x: 0, y: headC + ha + gap, w: U, h: hb }], 'column')
-  return area(row) >= area(column) ? row : column
+  let best: SheetPlan | null = null
+  let bestArea = -1
+  for (const rows of rowSplits(sizes.length)) {
+    const cells: SheetPlan['cells'] = []
+    let y = 0
+    let i = 0
+    for (const k of rows) {
+      const row = sizes.slice(i, i + k)
+      const sum = row.reduce((a, s) => a + s.w / s.h, 0)
+      const h = (U - gap * (k - 1)) / sum
+      let x = 0
+      for (const s of row) { const w = (s.w / s.h) * h; cells.push({ x, y, w, h }); x += w + gap }
+      y += h + gap
+      i += k
+    }
+    const H = y - gap
+    const s = target / Math.max(U, H)
+    const area = cells.reduce((a, c) => a + c.w * c.h, 0) * s * s
+    if (area > bestArea) {
+      bestArea = area
+      const r = (n: number) => Math.round(n * s)
+      best = { W: r(U), H: r(H), rows, cells: cells.map((c) => ({ x: r(c.x), y: r(c.y), w: r(c.w), h: r(c.h) })) }
+    }
+  }
+  return best ?? { W: 0, H: 0, rows: [], cells: [] }
 }
-
-export interface SheetHead { title: string; boxCode?: string | null; courier?: string | null; part?: string | null }
 
 // A kép megrajzolása (a háttérben, a fotó elkészülte / letöltése után — a küldés pillanatában már kész kell legyen).
 // Ha a böngésző nem tudja, null jön vissza, és a fotók összefűzés nélkül mennek.
-export async function makeDiffSheet(blobs: Blob[], head: SheetHead): Promise<Blob | null> {
+export async function makeDiffSheet(blobs: Blob[]): Promise<Blob | null> {
   try {
     if (typeof createImageBitmap !== 'function' || typeof document === 'undefined' || blobs.length === 0) return null
     const imgs: ImageBitmap[] = []
@@ -74,37 +77,6 @@ export async function makeDiffSheet(blobs: Blob[], head: SheetHead): Promise<Blo
     ctx.fillRect(0, 0, plan.W, plan.H)
     ctx.imageSmoothingQuality = 'high'
     imgs.forEach((img, i) => { const c = plan.cells[i]; ctx.drawImage(img, c.x, c.y, c.w, c.h); img.close?.() })
-
-    // fejléc: 1. sor a fajta (balra, nagy) és a box kódja (jobbra); 2. sor a futár neve és hogy hány kép
-    const H = plan.head
-    const pad = Math.round(H * 0.22)
-    const font = (px: number, weight = 800) => `${weight} ${px}px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`
-    ctx.fillStyle = '#f59e0b'
-    ctx.fillRect(0, 0, plan.W, H)
-    ctx.fillStyle = '#111827'
-    ctx.textBaseline = 'middle'
-    const y1 = H * 0.36
-    const y2 = H * 0.78
-    let px = Math.round(H * 0.42)
-    let right = plan.W - pad
-    if (head.boxCode) {
-      ctx.font = font(px)
-      ctx.textAlign = 'right'
-      ctx.fillText(head.boxCode, right, y1)
-      right -= ctx.measureText(head.boxCode).width + pad
-    }
-    const title = head.title.toLocaleUpperCase('hu-HU')
-    ctx.font = font(px)
-    const room = Math.max(60, right - pad)
-    const tw = ctx.measureText(title).width
-    if (tw > room) { px = Math.max(14, Math.floor(px * (room / tw))); ctx.font = font(px) }
-    ctx.textAlign = 'left'
-    ctx.fillText(title, pad, y1)
-    const small = Math.round(H * 0.25)
-    ctx.font = font(small, 700)
-    if (head.courier) { ctx.textAlign = 'left'; ctx.fillText(head.courier, pad, y2, plan.W * 0.6) }
-    if (head.part) { ctx.textAlign = 'right'; ctx.fillText(head.part, plan.W - pad, y2) }
-
     return await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9))
   } catch {
     return null
@@ -112,49 +84,50 @@ export async function makeDiffSheet(blobs: Blob[], head: SheetHead): Promise<Blo
 }
 
 // ---- Előkészítés és tár: a megosztást a böngésző csak a koppintáson belül engedi, ezért a képek ELŐRE elkészülnek ----
-export interface SheetMeta { boxCode?: string | null; courier?: string | null }
-const sheets = new Map<string, { ids: string[]; blob: Blob | null }>() // null: készül, vagy nem sikerült
+// állapot: 'pending' = készül; 'failed' = nem sikerült (a fotók külön mennek); Blob = kész
+const sheets = new Map<string, { ids: string[]; state: 'pending' | 'failed' | Blob }>()
 const MAX_SHEETS = 40
-const keyOf = (stopId: string, field: string, ids: string[], total: number, meta: SheetMeta) => [stopId, field, ids.join(','), total, meta.boxCode ?? '', meta.courier ?? ''].join('|')
+const keyOf = (stopId: string, field: string, ids: string[]) => [stopId, field, ids.join(',')].join('|')
 
-// Egy fajta lapjai (kettesével), a fejléc szövegeivel
-export function sheetParts(group: DiffGroup): { ids: string[]; part: string }[] {
-  let from = 1
-  return chunkPairs(group.ids).map((ids) => { const part = partLabel(from, ids.length, group.ids.length); from += ids.length; return { ids, part } })
-}
-
-// A várakozó csoportok lapjainak elkészítése a háttérben; ami már megvan vagy készül, azt nem kezdi újra.
-// onReady: szól, ha egy lap elkészült.
-export function prepareDiffSheets(stopId: string, groups: DiffGroup[], meta: SheetMeta, onReady?: () => void): void {
+// A várakozó fajták képeinek elkészítése a háttérben; ami már megvan vagy készül, azt nem kezdi újra.
+// Amelyik fajtának még nem töltődött le minden fotója, az a következő körben kerül sorra.
+export function prepareDiffSheets(stopId: string, groups: DiffGroup[]): void {
   for (const g of groups) {
-    for (const p of sheetParts(g)) {
-      const key = keyOf(stopId, g.field, p.ids, g.ids.length, meta)
+    for (const ids of chunk(g.ids)) {
+      const key = keyOf(stopId, g.field, ids)
       if (sheets.has(key)) continue
-      const blobs = p.ids.map((id) => fieldBlob(id))
-      if (blobs.some((b) => !b)) continue // még töltődik — a következő körben sorra kerül
-      sheets.set(key, { ids: p.ids, blob: null })
+      const blobs = ids.map((id) => fieldBlob(id))
+      if (blobs.some((b) => !b)) continue
+      // egyetlen fotót nem kell összefűzni: az megy, ahogy van
+      if (ids.length === 1) { sheets.set(key, { ids, state: blobs[0] as Blob }); bumpFieldShots(); continue }
+      sheets.set(key, { ids, state: 'pending' })
       while (sheets.size > MAX_SHEETS) { const oldest = sheets.keys().next().value; if (oldest === undefined) break; sheets.delete(oldest) }
-      void makeDiffSheet(blobs as Blob[], { title: fieldMsg(g.field), boxCode: meta.boxCode, courier: meta.courier, part: p.part }).then((blob) => {
+      void makeDiffSheet(blobs as Blob[]).then((blob) => {
         if (!sheets.has(key)) return
-        sheets.set(key, { ids: p.ids, blob })
-        if (blob) onReady?.()
+        sheets.set(key, { ids, state: blob ?? 'failed' })
+        bumpFieldShots()
       })
     }
   }
 }
 
-// Egy fajta kész lapjai — csak akkor ad vissza bármit, ha MINDEN lapja elkészült (különben a fotók összefűzés nélkül mennek)
-export function readySheets(stopId: string, group: DiffGroup, meta: SheetMeta): Blob[] | null {
+// Egy fajta küldhető-e már, és mivel:
+//   ready  — minden fotója letöltődött és az összefűzés befejeződött (sikerrel vagy anélkül)
+//   blobs  — a kész összefűzött kép(ek); null, ha valamelyik nem készült el (ilyenkor a fotók külön mennek)
+export function sheetState(stopId: string, group: DiffGroup): { ready: boolean; blobs: Blob[] | null } {
   const out: Blob[] = []
-  for (const p of sheetParts(group)) {
-    const hit = sheets.get(keyOf(stopId, group.field, p.ids, group.ids.length, meta))
-    if (!hit?.blob) return null
-    out.push(hit.blob)
+  let ready = true
+  let allOk = true
+  for (const ids of chunk(group.ids)) {
+    const hit = sheets.get(keyOf(stopId, group.field, ids))
+    if (!hit || hit.state === 'pending') { ready = false; allOk = false; continue }
+    if (hit.state === 'failed') { allOk = false; continue }
+    out.push(hit.state)
   }
-  return out
+  return { ready, blobs: allOk ? out : null }
 }
 
-// az elküldött (vagy törölt) fotók lapjai kikerülnek a tárból
+// az elküldött (vagy törölt) fotók képei kikerülnek a tárból
 export function dropSheets(ids: string[]): void {
   const gone = new Set(ids)
   for (const [key, v] of sheets) if (v.ids.some((id) => gone.has(id))) sheets.delete(key)

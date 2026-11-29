@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countFieldPhotos, fieldBlob, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, markDiffSent, pendingDiffGroups, rememberFieldBlob, resetDiffSent, sentDiffIds, subscribeFieldShots, withGroupCards } from './stopFieldPhotos'
+import { countFieldPhotos, diffCaption, fieldBlob, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, markDiffSent, pendingDiffGroups, rememberFieldBlob, resetDiffSent, sentDiffIds, subscribeFieldShots } from './stopFieldPhotos'
 
 const row = (id: string, stop: string, field: string, path: string | null = `p/${id}.jpg`) => ({ id, stop_id: stop, field, storage_path: path })
 
@@ -26,7 +26,7 @@ describe('eltérés-fotók a Box-lapon', () => {
   })
 })
 
-describe('eltérés-fotók küldése a csoportba — külön albumban, fajtánként elválasztva', () => {
+describe('eltérés-fotók küldése a csoportba — fajtánként külön üzenet', () => {
   it('a sorrend a számlálóké, fajtánként csoportosítva; a mentett és a helyben lévő kép nem duplázódik', () => {
     const g = groupFieldPhotos([row('1', 's1', 'do_not_place'), row('2', 's1', 'oversize'), row('3', 's1', 'do_not_place')])
     const order = fieldShareOrder(g.s1, [{ id: '3', field: 'do_not_place' }, { id: '9', field: 'oversize' }])
@@ -37,24 +37,11 @@ describe('eltérés-fotók küldése a csoportba — külön albumban, fajtánk�
     expect(pendingDiffGroups(order, ['2', '9', '1', '3'])).toEqual([])
     expect(fieldShareOrder(undefined, [])).toEqual([])
   })
-  it('fajtánként egy elválasztó kártya, utána a fajta képei; a kártya megkapja, hány kép következik', () => {
-    const blob = (t: string) => new Blob([t], { type: 'image/jpeg' })
-    const a = blob('a'); const b = blob('b'); const c = blob('c')
-    const cards: Record<string, Blob> = {}
-    const seen: string[] = []
-    const out = withGroupCards([{ field: 'oversize', blobs: [a, b] }, { field: 'nf', blobs: [] }, { field: 'do_not_place', blobs: [c] }], (field, count) => {
-      seen.push(`${field}:${count}`)
-      return (cards[field] = blob(`kártya ${field}`))
-    })
-    // amelyik fajtának nincs küldhető képe, ahhoz kártya sem készül
-    expect(seen).toEqual(['oversize:2', 'do_not_place:1'])
-    expect(out).toEqual([cards.oversize, a, b, cards.do_not_place, c])
-    // ha kártya nem készíthető, a képek ugyanabban a sorrendben mennek, kártya nélkül
-    expect(withGroupCards([{ field: 'nf', blobs: [a] }, { field: 'cancelled', blobs: [b] }], () => null)).toEqual([a, b])
-  })
-  it('rajzolni nem tudó környezetben a kártya-készítő nullát ad', async () => {
-    const { makeGroupCard } = await import('./groupCard')
-    expect(makeGroupCard('Érvénytelen kód', 2, 'AB1234')).toBeNull()
+  it('a fajta üzenetének szövegében elöl a box neve áll, utána a fajta és a darabszám', () => {
+    expect(diffCaption({ boxName: 'Budapest III - Békásmegyer', boxCode: 'AB090', field: 'invalid_code', counter: 2 })).toBe('Budapest III - Békásmegyer (AB090) – Érvénytelen kód: 2 db')
+    // ha a számláló üres maradt, a darabszám elmarad; név nélkül a kód áll elöl
+    expect(diffCaption({ boxName: null, boxCode: 'AB090', field: 'do_not_place', counter: 0 })).toBe('AB090 – Ne helyezd be')
+    expect(diffCaption({ field: 'nf', counter: 1 })).toBe('Nem fért be (nincs szabad fiók): 1 db')
   })
   it('a most készült kép megmarad a memóriában a küldéshez, törléskor kikerül, és a változásról értesít', () => {
     let n = 0

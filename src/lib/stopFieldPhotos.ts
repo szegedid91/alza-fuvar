@@ -30,9 +30,9 @@ export function fieldPhotoList(byField: Record<string, FieldPhoto[]> | undefined
     .flatMap((field) => byField[field].filter((p) => !!p.storage_path).map((p) => ({ field, short: fieldShort(field), path: p.storage_path!, id: p.id })))
 }
 
-// ---- Küldés a csoportba: előbb a box üzenete megy (a szöveg a kijelzőfotóval), utána KÜLÖN az eltérés-fotók egy albumban:
-// fajtánként egymás után, minden fajta előtt egy elválasztó kártyával, szöveg nélkül. (A WhatsApp a megosztás szövegét az
-// utolsó képhez köti és külön buborékba teszi — ezért nem mehet minden egyben.) ----
+// ---- Küldés a csoportba: előbb a box üzenete megy (a szöveg a kijelzőfotóval), utána az eltérés-fotók FAJTÁNKÉNT külön
+// üzenetben: egy kép (a fajta fotói összefűzve) + alatta a szöveg (box neve + fajta + darabszám). Így küldenek a futárok
+// kézzel is a csoportba: esetenként egy buborék, képpel és rövid szöveggel. ----
 
 // az eltérés-fajta teljes neve, ahogy a csoportüzenetben is szerepel („Érvénytelen kód”, „Ne helyezd be”…)
 export const fieldMsg = (field: string): string => STOP_FIELDS.find((f) => f.key === field)?.msg ?? field
@@ -43,6 +43,8 @@ const listeners = new Set<() => void>()
 const bump = () => { version++; listeners.forEach((l) => l()) }
 export function subscribeFieldShots(cb: () => void): () => void { listeners.add(cb); return () => { listeners.delete(cb) } }
 export const fieldShotsVersion = (): number => version
+// más tár (az összefűzött képeké) is ezen át szól, ha változott valami, amitől a küldés állapota más lesz
+export const bumpFieldShots = (): void => bump()
 
 // A most készült képek a memóriában (a megosztást a böngésző csak koppintásra engedi, letöltésre várni akkor már nem lehet;
 // a sorban álló, még fel nem töltött kép pedig máshonnan nem is érhető el). A legrégebbiek kiesnek, hogy ne nőjön a végtelenbe.
@@ -110,15 +112,10 @@ export function pendingDiffGroups(order: { id: string; field: string }[], sent: 
   return out
 }
 
-// A megosztás képsora: fajtánként egy elválasztó kártya, utána annak a fajtának a képei. A kártyát a hívó adja
-// (böngészőben rajzolt kép); ahol nem készíthető, a képek kártya nélkül, de ugyanebben a sorrendben mennek.
-export function withGroupCards(groups: { field: string; blobs: Blob[] }[], makeCard: (field: string, count: number) => Blob | null): Blob[] {
-  const out: Blob[] = []
-  for (const g of groups) {
-    if (g.blobs.length === 0) continue
-    const card = makeCard(g.field, g.blobs.length)
-    if (card) out.push(card)
-    out.push(...g.blobs)
-  }
-  return out
+// Egy fajta üzenetének szövege, a csoport szokása szerint: ELÖL a box neve (a diszpécser a nevéről ismeri, nem a kódjáról),
+// utána a fajta és a darabszám — pl. „Budapest III - Békásmegyer (AB090) – Érvénytelen kód: 2 db”
+export function diffCaption(p: { boxName?: string | null; boxCode?: string | null; field: string; counter: number }): string {
+  const box = p.boxName ? `${p.boxName}${p.boxCode ? ` (${p.boxCode})` : ''}` : p.boxCode ?? ''
+  const what = `${fieldMsg(p.field)}${p.counter > 0 ? `: ${p.counter} db` : ''}`
+  return box ? `${box} – ${what}` : what
 }
