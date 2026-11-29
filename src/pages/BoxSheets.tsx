@@ -15,6 +15,7 @@ import { formatDate } from '../lib/labels'
 import { exportRowsToXlsx } from '../lib/export'
 import { STOP_FIELDS, COMP_FIELDS, RET_FIELDS, WH_FIELDS, stopTotals, hhmm, hhmmOfISO, normalize, type BoxSheet, type BoxStop } from '../lib/boxSheet'
 import PhotoThumb from '../components/PhotoThumb'
+import { fieldShort } from '../lib/stopFieldPhotos'
 import Icon from '../components/Icon'
 import Skeleton from '../components/Skeleton'
 import { errMsg } from '../lib/errors'
@@ -306,13 +307,26 @@ function SheetPhotos({ stopIds, codes }: { stopIds: string[]; codes: Record<stri
       return data ?? []
     },
   })
+  // az eltérés-számlálók mellé csatolt képek (pl. egy fotó több túlméretes csomagról) — a kijelzőfotók után, a fajta nevével
+  const { data: diffPhotos } = useQuery({
+    queryKey: ['sheet-field-photos', stopIds.join(',')],
+    enabled: stopIds.length > 0,
+    queryFn: async () => {
+      const { data, error } = await supabase.from('box_stop_field_photos').select('id, stop_id, field, storage_path, created_at').in('stop_id', stopIds).order('created_at')
+      if (error) throw error
+      return (data ?? []).filter((p) => !!p.storage_path)
+    },
+  })
   const { data: fullUrl } = useQuery({ queryKey: ['signed-full', full], enabled: !!full, queryFn: () => signedUrl(full!, 600) })
-  if (!photos || photos.length === 0) return null
-  const byStop = new Map<string, typeof photos>()
-  for (const ph of photos) { if (!byStop.has(ph.stop_id)) byStop.set(ph.stop_id, []); byStop.get(ph.stop_id)!.push(ph) }
+  const diffs = diffPhotos ?? []
+  if ((!photos || photos.length === 0) && diffs.length === 0) return null
+  const byStop = new Map<string, NonNullable<typeof photos>>()
+  for (const ph of photos ?? []) { if (!byStop.has(ph.stop_id)) byStop.set(ph.stop_id, []); byStop.get(ph.stop_id)!.push(ph) }
+  // olyan megálló is lehet, ahol csak eltérés-fotó van (kijelzőfotó nélkül)
+  for (const d of diffs) if (!byStop.has(d.stop_id)) byStop.set(d.stop_id, [])
   return (
     <div className="stack" style={{ gap: 6 }}>
-      <div className="small"><span className="muted">Fotók a boxokról: </span>{photos.length} kép</div>
+      <div className="small"><span className="muted">Fotók a boxokról: </span>{(photos?.length ?? 0) + diffs.length} kép{diffs.length > 0 ? `, ebből ${diffs.length} eltérés-fotó` : ''}</div>
       {[...byStop.entries()].map(([stopId, list]) => (
         <div key={stopId} className="row" style={{ gap: 6, alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <span className="tiny num" style={{ minWidth: 64, paddingTop: 4 }}>{codes[stopId] ?? '?'}</span>
@@ -324,6 +338,15 @@ function SheetPhotos({ stopIds, codes }: { stopIds: string[]; codes: Record<stri
               <span className="tiny muted" style={{ display: 'block' }}>{hhmmOfISO(ph.created_at)}</span>
               {ph.sent_at && <span className="badge success" style={{ position: 'absolute', right: 2, top: 2, fontSize: 9, padding: '0 4px' }}>küldve</span>}
               {ph.ai_result && <span className="badge" style={{ position: 'absolute', left: 2, top: 2, fontSize: 9, padding: '0 4px' }}>AI</span>}
+            </button>
+          ))}
+          {diffs.filter((d) => d.stop_id === stopId).map((d) => (
+            <button key={d.id} type="button" onClick={() => setFull(full === d.storage_path ? null : d.storage_path)}
+              style={{ width: 72, position: 'relative', background: 'none', border: full === d.storage_path ? '2px solid var(--primary)' : '2px solid transparent', borderRadius: 8, padding: 0, cursor: 'pointer' }}
+              title={`${fieldShort(d.field)} · ${hhmmOfISO(d.created_at)}`}>
+              <PhotoThumb path={d.storage_path} />
+              <span className="tiny muted" style={{ display: 'block' }}>{hhmmOfISO(d.created_at)}</span>
+              <span className="badge warning" style={{ position: 'absolute', left: 2, top: 2, fontSize: 9, padding: '0 4px' }}>{fieldShort(d.field)}</span>
             </button>
           ))}
         </div>

@@ -319,6 +319,44 @@ export type Database = {
         }
         Relationships: []
       }
+      box_stop_field_photos: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          field: string
+          id: string
+          stop_id: string
+          storage_path: string | null
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          field: string
+          id?: string
+          stop_id: string
+          storage_path?: string | null
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          field?: string
+          id?: string
+          stop_id?: string
+          storage_path?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "box_stop_field_photos_stop_id_fkey"
+            columns: ["stop_id"]
+            isOneToOne: false
+            referencedRelation: "box_sheet_stops"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       box_stop_item_photos: {
         Row: {
           created_at: string

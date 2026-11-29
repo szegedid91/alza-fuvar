@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase'
 import { signedUrl, isVideoPath } from '../lib/photos'
 import { formatDate, formatHuf } from '../lib/labels'
 import { itemKindLabel } from '../lib/boxItems'
+import { fieldPhotoList, groupFieldPhotos } from '../lib/stopFieldPhotos'
 import { STOP_FIELDS } from '../lib/boxSheet'
 import { errMsg } from '../lib/errors'
 import Icon, { type IconName } from './Icon'
@@ -70,6 +71,8 @@ type StopRow = Record<string, unknown> & {
   id: string; seq: number | null; box_code: string | null; box_name: string | null; note: string | null; done_at: string | null; created_at: string
   photos: { id: string; storage_path: string | null; created_at: string }[] | null
   items: { id: string; kind: string; package_code: string | null; note: string | null; return_to_depot: boolean; photos: { id: string; storage_path: string | null }[] | null }[] | null
+  // az eltérés-számlálók mellé csatolt képek (pl. egy fotó több túlméretes csomagról)
+  field_photos: { id: string; field: string; storage_path: string | null; created_at: string }[] | null
 }
 
 // Egy ember egy napja részletesen: idővonal, a Box-lap megállónként a kijelzőfotókkal, külön a visszahozott áru
@@ -90,7 +93,7 @@ export default function PersonDay({ userId, dates }: { userId: string; dates: st
       const dayStart = new Date(`${date}T00:00:00`).toISOString()
       const dayEnd = new Date(new Date(`${date}T00:00:00`).getTime() + 86_400_000).toISOString()
       const [sheets, events, insp, clean, fuel, inc, issues, boxIssues] = await Promise.all([
-        supabase.from('box_sheets').select('id, status, submitted_at, car:cars(plate), stops:box_sheet_stops(*, photos:box_sheet_stop_photos(id, storage_path, created_at), items:box_stop_items(id, kind, package_code, note, return_to_depot, photos:box_stop_item_photos(id, storage_path)))')
+        supabase.from('box_sheets').select('id, status, submitted_at, car:cars(plate), stops:box_sheet_stops(*, photos:box_sheet_stop_photos(id, storage_path, created_at), items:box_stop_items(id, kind, package_code, note, return_to_depot, photos:box_stop_item_photos(id, storage_path)), field_photos:box_stop_field_photos(id, field, storage_path, created_at))')
           .eq('user_id', userId).eq('work_date', date),
         supabase.from('status_events').select('id, kind, at, note, photo_path, photos:status_event_photos(id, storage_path)').eq('user_id', userId).eq('work_date', date).order('at'),
         supabase.from('car_inspections').select('id, created_at, car:cars(plate), photos:car_inspection_photos(view, storage_path)').eq('user_id', userId).eq('work_date', date),
@@ -135,7 +138,7 @@ export default function PersonDay({ userId, dates }: { userId: string; dates: st
       ...((e.photos ?? []) as { storage_path: string | null }[]).filter((p) => !!p.storage_path).map((p) => ({ path: p.storage_path!, caption: hhmm(e.at) })),
     ]) },
   ].filter((g) => g.items.length > 0) : []
-  const stopPhotoCount = allStops.reduce((s, st) => s + (st.photos ?? []).filter((p) => !!p.storage_path).length, 0)
+  const stopPhotoCount = allStops.reduce((s, st) => s + (st.photos ?? []).filter((p) => !!p.storage_path).length + (st.field_photos ?? []).filter((p) => !!p.storage_path).length, 0)
   const photoTotal = stopPhotoCount + settleMedia.length + returnItemMedia.length + other.reduce((s, g) => s + g.items.length, 0)
   const FIELDS = STOP_FIELDS
 
@@ -173,6 +176,7 @@ export default function PersonDay({ userId, dates }: { userId: string; dates: st
                 {stops.map((st, i) => {
                   const diffs = FIELDS.filter((f) => f.key !== 'placed' && num(st, f.key) > 0)
                   const photos: Media[] = (st.photos ?? []).filter((p) => !!p.storage_path).map((p, k) => ({ path: p.storage_path!, caption: `${st.box_code ?? 'Box'} · kijelző ${k + 1}. · ${hhmm(p.created_at)}` }))
+                  const diffPhotos: Media[] = fieldPhotoList(groupFieldPhotos((st.field_photos ?? []).map((p) => ({ ...p, stop_id: st.id })))[st.id]).map((p) => ({ path: p.path, caption: `${st.box_code ?? 'Box'} · ${p.short}` }))
                   return (
                     <div key={st.id} className="stack" style={{ gap: 6, padding: '8px 0', borderTop: '1px solid var(--border)' }}>
                       <div className="between" style={{ gap: 8, alignItems: 'flex-start' }}>
@@ -190,6 +194,12 @@ export default function PersonDay({ userId, dates }: { userId: string; dates: st
                       )}
                       {st.note && <div className="tiny muted" style={{ overflowWrap: 'anywhere' }}>Megjegyzés: {st.note}</div>}
                       {photos.length > 0 && <Grid items={photos} onOpen={setOpen} />}
+                      {diffPhotos.length > 0 && (
+                        <>
+                          <div className="tiny" style={{ fontWeight: 700 }}>Eltérés-fotók</div>
+                          <Grid items={diffPhotos} onOpen={setOpen} />
+                        </>
+                      )}
                     </div>
                   )
                 })}

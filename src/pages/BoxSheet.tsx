@@ -9,6 +9,9 @@ import { useAlzaBoxes } from '../hooks/useAlzaBoxes'
 import RequireCheckin from '../components/RequireCheckin'
 import StopPhotos, { type StopPhotosHandle } from '../components/StopPhotos'
 import StopItems, { type StopItem } from '../components/StopItems'
+import FieldPhotos from '../components/FieldPhotos'
+import PhotoThumb from '../components/PhotoThumb'
+import { countFieldPhotos, fieldPhotoList, groupFieldPhotos, type FieldPhoto } from '../lib/stopFieldPhotos'
 import { BoxIssueButton } from '../components/BoxIssue'
 import InspectionGate from '../components/InspectionGate'
 import ConfirmButton from '../components/ConfirmButton'
@@ -206,6 +209,18 @@ export function SheetEditor({ sheetId, managerView = false, prefillBoxId = null,
     },
   })
 
+  // Az eltérés-számlálók mellé csatolt fotók (pl. egy kép több túlméretes csomagról) — szintén egy lekérdezés a lapra
+  const { data: fieldPhotosByStop } = useQuery({
+    queryKey: ['stop-field-photos', 'sheet', sheetId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('box_stop_field_photos')
+        .select('id, stop_id, field, storage_path, created_at, stop:box_sheet_stops!inner(sheet_id)')
+        .eq('stop.sheet_id', sheetId).order('created_at')
+      if (error) throw error
+      return groupFieldPhotos((data ?? []) as unknown as FieldPhoto[])
+    },
+  })
+
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ['box-sheet', sheetId] })
     void qc.invalidateQueries({ queryKey: ['box-sheet-status'] })
@@ -358,7 +373,7 @@ export function SheetEditor({ sheetId, managerView = false, prefillBoxId = null,
     if (!cur) return <Skeleton rows={4} />
     return (
       <FillStop stop={cur} box={cur.box_id ? boxById.get(cur.box_id) ?? null : null} courierName={name ?? 'Futár'} resetKey={resetTick}
-        seqLabel={seqLabel} items={itemsByStop?.[cur.id]} onPatch={(patch) => updateStop.mutate({ id: cur.id, patch })} />
+        seqLabel={seqLabel} items={itemsByStop?.[cur.id]} fieldPhotos={fieldPhotosByStop?.[cur.id]} onPatch={(patch) => updateStop.mutate({ id: cur.id, patch })} />
     )
   }
 
@@ -421,7 +436,7 @@ export function SheetEditor({ sheetId, managerView = false, prefillBoxId = null,
           const i = stops.findIndex((x) => x.id === s.id)
           const focus = !!prefillBoxId && s.box_id === prefillBoxId
           return (
-            <StopRow key={s.id} stop={s} index={i + 1} isLast={!readOnly && !prefillBoxId && i === stops.length - 1 && (!overview || addedNow)} focus={focus} readOnly={readOnly} box={s.box_id ? boxById.get(s.box_id) ?? null : null} seqLabel={focus ? seqLabel : null} items={itemsByStop?.[s.id]}
+            <StopRow key={s.id} stop={s} index={i + 1} isLast={!readOnly && !prefillBoxId && i === stops.length - 1 && (!overview || addedNow)} focus={focus} readOnly={readOnly} box={s.box_id ? boxById.get(s.box_id) ?? null : null} seqLabel={focus ? seqLabel : null} items={itemsByStop?.[s.id]} fieldPhotos={fieldPhotosByStop?.[s.id]}
               courierName={name ?? 'Futár'} resetKey={resetTick} onPatch={(patch) => updateStop.mutate({ id: s.id, patch })} onRemove={() => removeStop.mutate(s.id)} />
           )
         })}
@@ -567,9 +582,9 @@ function AddStop({ onAdd, busy, placeholder = 'Box hozzáadása: kód vagy név 
 
 // A box előtti kitöltő képernyő: fotó a kijelzőről (magától kiolvas) → „Behelyezett” → küldés a csoportba → kész.
 // Az eltérések (a többi számláló, csomag-eltérés, megjegyzés) egy gomb mögött vannak — a legtöbb boxnál nem kellenek.
-function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = null, items }: {
+function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = null, items, fieldPhotos }: {
   stop: BoxStop; box: AlzaBox | null; courierName: string; onPatch: (patch: Partial<BoxStop>) => void
-  resetKey?: number; seqLabel?: string | null; items?: StopItem[]
+  resetKey?: number; seqLabel?: string | null; items?: StopItem[]; fieldPhotos?: Record<string, FieldPhoto[]>
 }) {
   const navigate = useNavigate()
   // a járat-kártyáról érkezve: a „Kész, következő box” utáni navigáció célja (a következő box koordinátája)
@@ -584,7 +599,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
   // A Box-hiba bejelentés a megjegyzésbe ír („Box-hiba: …”), de az nem eltérés: attól még ne nyíljon ki az Eltérések rész.
   // Csak a futár saját megjegyzése számít.
   const ownNote = (stop.note ?? '').split(' · ').some((p) => p.trim() !== '' && !p.trim().startsWith('Box-hiba:'))
-  const extrasUsed = extraFields.some((f) => stop[f.key] > 0) || (items?.length ?? 0) > 0 || ownNote
+  const extrasUsed = extraFields.some((f) => stop[f.key] > 0) || (items?.length ?? 0) > 0 || countFieldPhotos(fieldPhotos) > 0 || ownNote
   const [more, setMore] = useState(extrasUsed)
   useEffect(() => { if (extrasUsed) setMore(true) }, [extrasUsed])
   const filled = isStopFilled(stop)
@@ -635,7 +650,13 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
             {!extrasUsed && <button type="button" className="link-btn tiny" style={{ padding: 0 }} onClick={() => setMore(false)}>bezárás</button>}
           </div>
           <div className="grid-2">
-            {extraFields.map((f) => <NumField key={f.key} label={f.label} value={stop[f.key]} resetKey={resetKey} onCommit={(v) => onPatch({ [f.key]: v })} />)}
+            {extraFields.map((f) => (
+              // a számláló alatt fotó is csatolható: pl. egy kép több csomagról, ami mind túlméretes volt
+              <div key={f.key} className="stack" style={{ gap: 4 }}>
+                <NumField label={f.label} value={stop[f.key]} resetKey={resetKey} onCommit={(v) => onPatch({ [f.key]: v })} />
+                <FieldPhotos stopId={stop.id} field={f.key} label={f.short} photos={fieldPhotos?.[f.key] ?? []} />
+              </div>
+            ))}
           </div>
           <StopItems stopId={stop.id} items={items ?? []} />
           <TextField label="Megjegyzés" value={stop.note ?? ''} placeholder="pl. +1 talált csomag" onCommit={(v) => onPatch({ note: v || null })} />
@@ -681,9 +702,9 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
   )
 }
 
-function StopRow({ stop, index, isLast, focus = false, box, courierName, onPatch, onRemove, resetKey = 0, seqLabel = null, items, readOnly = false }: {
+function StopRow({ stop, index, isLast, focus = false, box, courierName, onPatch, onRemove, resetKey = 0, seqLabel = null, items, fieldPhotos, readOnly = false }: {
   stop: BoxStop; index: number; isLast: boolean; focus?: boolean; box: AlzaBox | null; courierName: string
-  onPatch: (patch: Partial<BoxStop>) => void; onRemove: () => void; resetKey?: number; seqLabel?: string | null; items?: StopItem[]
+  onPatch: (patch: Partial<BoxStop>) => void; onRemove: () => void; resetKey?: number; seqLabel?: string | null; items?: StopItem[]; fieldPhotos?: Record<string, FieldPhoto[]>
   // lezárt napon: kinyitva csak a számok, a fotók és a megjegyzés látszik — szerkeszteni nem lehet
   readOnly?: boolean
 }) {
@@ -693,6 +714,7 @@ function StopRow({ stop, index, isLast, focus = false, box, courierName, onPatch
   useEffect(() => { if (!isLast && !focus) setOpen(false) }, [isLast, focus])
   useEffect(() => { if (focus) setOpen(true) }, [focus])
   const extras = STOP_FIELDS.filter((f) => f.key !== 'placed' && stop[f.key] > 0)
+  const diffPhotos = fieldPhotoList(fieldPhotos)
   const flagged = stop.shortage > 0 || stop.invalid_code > 0 || stop.do_not_place > 0 || stop.cancelled > 0 || stop.damaged > 0 || stop.left_on_car > 0 || (items?.length ?? 0) > 0
   return (
     <div className="stack" style={{ gap: 8, padding: 10, border: focus ? '2px solid var(--primary)' : `1px solid ${flagged ? 'var(--warning)' : 'var(--border)'}`, borderRadius: 'var(--radius-sm)', background: focus ? 'var(--primary-ghost)' : undefined }}>
@@ -715,6 +737,7 @@ function StopRow({ stop, index, isLast, focus = false, box, courierName, onPatch
         </div>
       )}
       {!open && (items?.length ?? 0) > 0 && <div className="tiny muted">{items!.length} csomag-eltérés</div>}
+      {!open && diffPhotos.length > 0 && <div className="tiny muted">{diffPhotos.length} eltérés-fotó</div>}
       {!open && stop.note && <div className="tiny muted">{stop.note}</div>}
       {open && readOnly && (
         <>
@@ -722,6 +745,19 @@ function StopRow({ stop, index, isLast, focus = false, box, courierName, onPatch
           <div className="stack" style={{ gap: 2 }}>
             {stopMessageLines(stop).map((line) => <div key={line} className="small">{line}</div>)}
           </div>
+          {diffPhotos.length > 0 && (
+            <div className="stack" style={{ gap: 4 }}>
+              <div className="small" style={{ fontWeight: 700 }}><Icon name="camera" size={14} /> Eltérés-fotók</div>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                {diffPhotos.map((p) => (
+                  <div key={p.id} style={{ width: 64 }}>
+                    <PhotoThumb path={p.path} alt={`${p.short} fotó`} />
+                    <span className="tiny muted" style={{ display: 'block', textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.short}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {(items?.length ?? 0) > 0 && <StopItems stopId={stop.id} items={items ?? []} readOnly />}
           {stop.note && <div className="small"><span className="muted">Megjegyzés: </span>{stop.note}</div>}
         </>
@@ -732,7 +768,11 @@ function StopRow({ stop, index, isLast, focus = false, box, courierName, onPatch
           <StopPhotos stop={stop} boxLabel={`${stop.box_code ? stop.box_code + ' · ' : ''}${stop.box_name ?? box?.name ?? ''}`} boxAddress={box?.address ?? null} courierName={courierName} onPatch={onPatch} items={items ?? []} seqLabel={seqLabel} />
           <div className="grid-2">
             {STOP_FIELDS.map((f) => (
-              <NumField key={f.key} label={f.label} value={stop[f.key]} resetKey={resetKey} onCommit={(v) => onPatch({ [f.key]: v })} highlight={f.key === 'placed'} autoFocus={f.key === 'placed' && (focus || isLast) && stop.placed === 0} />
+              <div key={f.key} className="stack" style={{ gap: 4 }}>
+                <NumField label={f.label} value={stop[f.key]} resetKey={resetKey} onCommit={(v) => onPatch({ [f.key]: v })} highlight={f.key === 'placed'} autoFocus={f.key === 'placed' && (focus || isLast) && stop.placed === 0} />
+                {/* az eltérés-számlálók alatt fotó is csatolható (a behelyezett darabszámhoz a kijelzőfotó tartozik) */}
+                {f.key !== 'placed' && <FieldPhotos stopId={stop.id} field={f.key} label={f.short} photos={fieldPhotos?.[f.key] ?? []} />}
+              </div>
             ))}
           </div>
           <StopItems stopId={stop.id} items={items ?? []} />
