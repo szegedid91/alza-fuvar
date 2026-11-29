@@ -11,7 +11,7 @@ import { sharePhotos, canShareFiles, openWhatsApp } from '../lib/groupMessage'
 import { STOP_FIELDS, stopMessageLines, type BoxStop, type StopNumKey } from '../lib/boxSheet'
 import { toast } from '../lib/toast'
 import { MAX_STOP_PHOTOS, aiPhotoPaths, photoLabel } from '../lib/stopPhotos'
-import { diffGroupText, fieldBlob, fieldMsg, hasFieldBlob, markDiffSent, rememberFieldBlob, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { countFieldPhotos, diffGroupText, fieldBlob, fieldMsg, hasFieldBlob, markDiffSent, rememberFieldBlob, resetDiffSent, type FieldPhoto } from '../lib/stopFieldPhotos'
 import { useDiffSendQueue } from '../hooks/useDiffSendQueue'
 import PhotoSlot, { type CapturedPhoto } from './PhotoSlot'
 import CameraCapture from './CameraCapture'
@@ -282,6 +282,10 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
           <Icon name="send" size={14} />{fieldMsg(g.field)}: {g.ids.length} kép küldése
         </button>
       ))}
+      {/* ha már minden eltérés-fotó kiment, de újra kell: visszaáll „még nem volt elküldve” állapotba, és a gombok újra megjelennek */}
+      {!fill && diffQueue.length === 0 && countFieldPhotos(fieldPhotos) > 0 && (
+        <button type="button" className="link-btn tiny" style={{ padding: 0, textAlign: 'left' }} onClick={() => resetDiffSent(stop.id)}>az eltérés-fotók még nem mentek el — küldés újra</button>
+      )}
       {ai && (
         <div className="tiny" style={{ padding: '6px 8px', borderRadius: 8, background: 'var(--primary-ghost)' }}>
           {/* Magyarázat nélkül: csak annyi, hogy gépi olvasat, és át kell nézni */}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countFieldPhotos, diffGroupText, fieldBlob, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, markDiffSent, pendingDiffGroups, rememberFieldBlob, sentDiffIds, subscribeFieldShots } from './stopFieldPhotos'
+import { countFieldPhotos, diffGroupText, fieldBlob, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, markDiffSent, pendingDiffGroups, rememberFieldBlob, resetDiffSent, sentDiffIds, subscribeFieldShots } from './stopFieldPhotos'
 
 const row = (id: string, stop: string, field: string, path: string | null = `p/${id}.jpg`) => ({ id, stop_id: stop, field, storage_path: path })
 
@@ -64,5 +64,9 @@ describe('eltérés-fotók küldése a csoportba — fajtánként külön üzene
     markDiffSent('sQ', ['b', 'c'])
     expect(sentDiffIds('sQ')).toEqual(['a', 'b', 'c'])
     expect(sentDiffIds('sMasik')).toEqual([])
+    // „még nem volt elküldve”: a megálló képei újra sorra kerülnek
+    resetDiffSent('sQ')
+    expect(sentDiffIds('sQ')).toEqual([])
+    expect(pendingDiffGroups([{ id: 'a', field: 'nf' }], sentDiffIds('sQ'))).toEqual([{ field: 'nf', ids: ['a'] }])
   })
 })

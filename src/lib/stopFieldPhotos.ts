@@ -89,6 +89,13 @@ export function markDiffSent(stopId: string, ids: string[]): void {
   bump()
 }
 
+// „Még nem volt elküldve”: a megálló eltérés-fotói újra sorra kerülnek (a futár elölről küldi az egészet)
+export function resetDiffSent(stopId: string): void {
+  sentCache.set(stopId, [])
+  try { localStorage.removeItem(sentKey(stopId)) } catch { /* nem kritikus */ }
+  bump()
+}
+
 // A még el nem küldött képek fajtánként, a küldés sorrendjében — ezeket kínálja az app egymás után
 export interface DiffGroup { field: string; ids: string[] }
 export function pendingDiffGroups(order: { id: string; field: string }[], sent: string[]): DiffGroup[] {
