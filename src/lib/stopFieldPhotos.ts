@@ -142,3 +142,12 @@ export const PICK_ORDER: DiffFieldKey[] = ['invalid_code', 'do_not_place', 'nf',
 // A számláló a fotó után: legalább annyi, ahány fotó van a fajtából (ha egy képen több csomag van, a futár átírhatja;
 // ha a kijelző kiolvasása már nagyobb számot írt be, az marad)
 export const counterAfterPhoto = (current: number, photosOfType: number): number => Math.max(current || 0, photosOfType)
+
+// Az eltérések egy sorban, a becsukott „Eltérések” gombra: „ÉK 2 · NHB 1 · 3 kép” — üres, ha nincs semmi.
+// (A futárnak így nem kell kinyitnia és végiggörgetnie a listát ahhoz, hogy lássa, mit rögzített.)
+export function diffSummary(stop: Partial<Record<StopNumKey, number | null>>, photoCount: number, itemCount = 0): string {
+  const parts = STOP_FIELDS.filter((f) => f.key !== 'placed' && Number(stop[f.key] ?? 0) > 0).map((f) => `${f.short} ${Number(stop[f.key])}`)
+  if (itemCount > 0) parts.push(`${itemCount} csomag-eltérés`)
+  if (photoCount > 0) parts.push(`${photoCount} kép`)
+  return parts.join(' · ')
+}

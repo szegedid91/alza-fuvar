@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PICK_ORDER, counterAfterPhoto, countFieldPhotos, diffCaption, fieldBlob, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, markDiffSent, pendingDiffGroups, rememberFieldBlob, resetDiffSent, sentDiffIds, subscribeFieldShots } from './stopFieldPhotos'
+import { PICK_ORDER, counterAfterPhoto, countFieldPhotos, diffCaption, diffSummary, fieldBlob, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, markDiffSent, pendingDiffGroups, rememberFieldBlob, resetDiffSent, sentDiffIds, subscribeFieldShots } from './stopFieldPhotos'
 
 const row = (id: string, stop: string, field: string, path: string | null = `p/${id}.jpg`) => ({ id, stop_id: stop, field, storage_path: path })
 
@@ -82,5 +82,14 @@ describe('előbb a fotó, utána a fajta', () => {
     expect(counterAfterPhoto(1, 2)).toBe(2)
     expect(counterAfterPhoto(5, 2)).toBe(5)
     expect(counterAfterPhoto(Number.NaN, 3)).toBe(3)
+  })
+})
+
+describe('az eltérések egy sorban', () => {
+  it('a becsukott gombon látszik, mit rögzített a futár — kinyitás és görgetés nélkül', () => {
+    expect(diffSummary({ placed: 51, invalid_code: 2, do_not_place: 1 }, 3)).toBe('ÉK 2 · NHB 1 · 3 kép')
+    expect(diffSummary({ placed: 51, shortage: 1 }, 0, 2)).toBe('Hiány 1 · 2 csomag-eltérés')
+    // a behelyezett darabszám nem eltérés; ha nincs semmi, a sor üres
+    expect(diffSummary({ placed: 51 }, 0)).toBe('')
   })
 })

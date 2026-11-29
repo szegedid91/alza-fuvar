@@ -40,7 +40,7 @@ export default function DiffCapture({ stop, fieldPhotos, onPatch }: {
 
   return (
     <>
-      <button type="button" className="btn secondary" style={{ minHeight: 56, fontSize: 16 }} onClick={() => setOpen(true)}>
+      <button type="button" className="btn secondary" style={{ minHeight: 50, fontSize: 16 }} onClick={() => setOpen(true)}>
         <Icon name="camera" size={20} />Eltérés fotó{all.length > 0 ? ` · eddig ${all.length} kép` : ' (hibás csomag)'}
       </button>
       {open && <DiffCamera total={all.length} onShot={save} onClose={() => setOpen(false)} />}

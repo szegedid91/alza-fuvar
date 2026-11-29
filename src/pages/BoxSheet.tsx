@@ -12,7 +12,7 @@ import StopItems, { type StopItem } from '../components/StopItems'
 import FieldPhotos from '../components/FieldPhotos'
 import DiffCapture from '../components/DiffCapture'
 import PhotoThumb from '../components/PhotoThumb'
-import { countFieldPhotos, fieldMsg, fieldPhotoList, groupFieldPhotos, markDiffSent, resetDiffSent, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { countFieldPhotos, diffSummary, fieldMsg, fieldPhotoList, groupFieldPhotos, markDiffSent, resetDiffSent, type FieldPhoto } from '../lib/stopFieldPhotos'
 import { sheetState } from '../lib/diffSheet'
 import { useDiffSendQueue } from '../hooks/useDiffSendQueue'
 import { BoxIssueButton } from '../components/BoxIssue'
@@ -634,8 +634,10 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
   // Csak a futár saját megjegyzése számít.
   const ownNote = (stop.note ?? '').split(' · ').some((p) => p.trim() !== '' && !p.trim().startsWith('Box-hiba:'))
   const extrasUsed = extraFields.some((f) => stop[f.key] > 0) || (items?.length ?? 0) > 0 || countFieldPhotos(fieldPhotos) > 0 || ownNote
-  const [more, setMore] = useState(extrasUsed)
-  useEffect(() => { if (extrasUsed) setMore(true) }, [extrasUsed])
+  // Az Eltérések rész BECSUKVA marad (a futárnak ne kelljen görgetnie): a gombján egy sorban látszik, mit rögzített;
+  // kinyitni csak akkor kell, ha javítani akar valamit
+  const [more, setMore] = useState(false)
+  const summary = diffSummary(stop, countFieldPhotos(fieldPhotos), items?.length ?? 0)
   const filled = isStopFilled(stop)
   const [n, of] = (seqLabel ?? '').split('/')
   const last = !!seqLabel && n === of
@@ -659,38 +661,40 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
   function issueReported(kindLabel: string, note: string) {
     const tag = `Box-hiba: ${kindLabel}${note ? ` — ${note}` : ''}`
     if (!(stop.note ?? '').includes(tag)) onPatch({ note: [stop.note?.trim(), tag].filter(Boolean).join(' · ') })
-    // a bejelentés után az Eltérések rész ne maradjon nyitva (hacsak nincs benne tényleges eltérés)
-    if (!extrasUsed) setMore(false)
+    setMore(false)
     markSent()
   }
 
   return (
-    <div className="card stack" style={{ gap: 12, borderColor: 'var(--primary)' }}>
+    <div className="card stack" style={{ gap: 10, borderColor: 'var(--primary)' }}>
       <div>
-        <div style={{ fontWeight: 800, fontSize: 18 }}>
+        <div style={{ fontWeight: 800, fontSize: 17, lineHeight: 1.25 }}>
           {seqLabel && <span className="badge primary num" style={{ marginRight: 6, verticalAlign: 'middle' }}>{seqLabel}</span>}
           {stop.box_code ? `${stop.box_code} · ` : ''}{name}
         </div>
-        {box?.address && <div className="small muted">{box.address}</div>}
+        {box?.address && <div className="tiny muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{box.address}</div>}
       </div>
 
       <StopPhotos ref={photosRef} fill stop={stop} boxLabel={`${stop.box_code ? stop.box_code + ' · ' : ''}${name}`} boxAddress={box?.address ?? null}
         courierName={courierName} onPatch={onPatch} items={items ?? []} seqLabel={seqLabel} fieldPhotos={fieldPhotos} onSent={markMainSent} />
 
-      {/* Hibás csomag: előbb fotó, utána egy koppintás a fajtára — a hibák vegyesen jönnek, a csoportosítást az app végzi */}
+      {/* Hibás csomag: a kamera alatt a fajta gombja fotóz is — a hibák vegyesen jönnek, a csoportosítást az app végzi */}
       <DiffCapture stop={stop} fieldPhotos={fieldPhotos} onPatch={onPatch} />
 
-      <NumField big label="Behelyezett csomag (db)" value={stop.placed} resetKey={resetKey} onCommit={(v) => onPatch({ [placed.key]: v })} highlight />
+      <NumField big label="Behelyezett (db)" value={stop.placed} resetKey={resetKey} onCommit={(v) => onPatch({ [placed.key]: v })} highlight />
 
-      {!more ? (
-        <button type="button" className="btn ghost" onClick={() => setMore(true)}>
-          <Icon name="alert-triangle" size={16} />Volt eltérés? (hiány, NF, sérült csomag…)
+      {/* Eltérések (becsukva, egy sorban az összegzéssel) és Box-hiba egy sorban — így a képernyő görgetés nélkül kifér */}
+      <div className="fill-row">
+        <button type="button" className={`btn ghost sm fill-diff-btn ${extrasUsed ? 'has' : ''}`} aria-expanded={more} onClick={() => setMore((m) => !m)}>
+          <Icon name="alert-triangle" size={16} /><span>{summary || 'Eltérések'}</span><Icon name={more ? 'chevron-up' : 'chevron-down'} size={16} style={{ marginLeft: 'auto', flexShrink: 0 }} />
         </button>
-      ) : (
+        <BoxIssueButton box={{ id: stop.box_id, code: stop.box_code, name: name || null }} stopId={stop.id} courierName={courierName} onReported={issueReported} />
+      </div>
+      {more && (
         <div className="stack" style={{ gap: 8, padding: 10, border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
           <div className="between">
             <span className="small" style={{ fontWeight: 700 }}><Icon name="alert-triangle" size={14} /> Eltérések</span>
-            {!extrasUsed && <button type="button" className="link-btn tiny" style={{ padding: 0 }} onClick={() => setMore(false)}>bezárás</button>}
+            <button type="button" className="link-btn tiny" style={{ padding: 0 }} onClick={() => setMore(false)}>bezárás</button>
           </div>
           <div className="diff-grid">
             {extraFields.map((f) => (
@@ -706,22 +710,21 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
         </div>
       )}
 
-      <BoxIssueButton box={{ id: stop.box_id, code: stop.box_code, name: name || null }} stopId={stop.id} courierName={courierName} onReported={issueReported} />
-
-      {/* A fő gomb: előbb küldés a csoportba, utána kész */}
+      {/* A fő gomb: előbb küldés a csoportba, utána kész — mindig látszik a képernyő alján, görgetés nélkül */}
+      <div className="fill-actions">
       {mainDone && nextDiff ? (
         <>
-          <div className="small" style={{ textAlign: 'center' }}>
+          <div className="tiny muted" style={{ textAlign: 'center' }}>
             {diffQueue.length > 1 ? `Még ${diffQueue.length} eltérés-üzenet van hátra.` : 'Még egy eltérés-üzenet van hátra.'}
           </div>
-          <button type="button" className="btn" style={{ minHeight: 60, fontSize: 17 }} disabled={sharing || !diffReady} onClick={() => void sendDiff()}>
+          <button type="button" className="btn" disabled={sharing || !diffReady} onClick={() => void sendDiff()}>
             <Icon name="send" />{sharing ? 'Megosztás…' : !diffReady ? 'Képek előkészítése…' : `${fieldMsg(nextDiff.field)}: ${nextDiff.ids.length} kép küldése`}
           </button>
           <button type="button" className="link-btn tiny" style={{ alignSelf: 'center' }} onClick={skipDiffs}>tovább küldés nélkül</button>
         </>
       ) : !allSent ? (
         <>
-          <button type="button" className="btn" style={{ minHeight: 60, fontSize: 17 }} disabled={!filled || sharing} onClick={() => void send()}>
+          <button type="button" className="btn" disabled={!filled || sharing} onClick={() => void send()}>
             <Icon name="send" />{sharing ? 'Megosztás…' : 'Küldés a csoportba'}
           </button>
           {!filled
@@ -730,7 +733,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
         </>
       ) : (
         <>
-          <button type="button" className="btn" style={{ minHeight: 60, fontSize: 17 }} disabled={!filled} onClick={() => {
+          <button type="button" className="btn" disabled={!filled} onClick={() => {
             // Utolsó box: ez a gomb maga a „Járat kész” — a WhatsApp a kész üzenettel nyílik (a koppintáson belül),
             // a járat-kártya lezárja a járatot és rögzíti a jelzést, visszaváltva pedig a raktárba indul a navigáció
             if (routeFinish && after) {
@@ -752,6 +755,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
           <button type="button" className="link-btn tiny" style={{ alignSelf: 'center' }} disabled={sharing} onClick={restartSend}>még nem küldtem el — küldés elölről</button>
         </>
       )}
+      </div>
     </div>
   )
 }
@@ -853,10 +857,11 @@ function NumField({ label, value, onCommit, highlight = false, autoFocus = false
   // resetKey: sikertelen mentés után a beírt (nem mentett) szám helyett a szerver értéke látszik (LOG-21)
   useEffect(() => { setTxt(String(value)) }, [value, resetKey])
   return (
-    <div className="field">
+    // big: a futár box-képernyőjén a felirat és a mező EGY sorban van (kevesebb hely, nem kell görgetni)
+    <div className={big ? 'field field-inline' : 'field'}>
       <label>{label}</label>
       <input className="input num" inputMode="numeric" pattern="[0-9]*" value={txt} autoFocus={autoFocus}
-        style={{ ...(highlight ? { borderColor: 'var(--primary)' } : {}), ...(big ? { fontSize: 28, fontWeight: 800, minHeight: 64, textAlign: 'center' } : {}) }}
+        style={{ ...(highlight ? { borderColor: 'var(--primary)' } : {}), ...(big ? { fontSize: 26, fontWeight: 800, minHeight: 54, textAlign: 'center' } : {}) }}
         onFocus={(e) => e.target.select()}
         onChange={(e) => setTxt(e.target.value.replace(/[^\d]/g, '').slice(0, 5))}
         onBlur={() => {

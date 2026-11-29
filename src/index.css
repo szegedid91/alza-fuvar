@@ -661,6 +661,30 @@ input[type='date'].input {
   background: rgba(21,128,61,0.94); color: #fff; font-weight: 700; font-size: 16px;
   padding: 10px 12px; border-radius: 12px; text-align: center;
 }
+/* A futár box-képernyője görgetés nélkül: a fő gomb (küldés / kész) mindig látszik alul, az alsó menü fölött;
+   a „Behelyezett” mező egy sorban van a feliratával; az Eltérések és a Box-hiba egy sorban, becsukva. */
+.fill-actions {
+  /* az alsó menü 69 képpont magas: a sáv pont rá ül, ne látsszon ki alóla a tartalom */
+  position: sticky; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 5;
+  display: flex; flex-direction: column; gap: 4px;
+  background: var(--bg-elev); padding: 10px 0 8px; margin: 2px 0 -8px;
+  box-shadow: 0 -12px 12px -10px rgba(0,0,0,0.25);
+}
+.fill-actions .btn { min-height: 56px; font-size: 17px; }
+.fill-actions .link-btn { align-self: center; min-height: 0; padding: 4px 8px; }
+.field.field-inline { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.field.field-inline label { flex: 1; font-size: 15px; font-weight: 700; color: var(--text); }
+.field.field-inline .input { width: 128px; flex-shrink: 0; }
+.fill-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.fill-row > button { flex: 1 1 96px; min-width: 0; white-space: nowrap; padding-left: 10px; padding-right: 10px; }
+.fill-row > button.fill-diff-btn { flex: 2.4 1 170px; }
+/* a kinyitott Box-hiba űrlap (nem gomb) a teljes sort megkapja */
+.fill-row > *:not(button) { flex: 1 1 100%; }
+.fill-diff-btn { justify-content: flex-start; text-align: left; overflow: hidden; }
+.fill-diff-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fill-diff-btn.has { border-color: var(--warning); }
+.photo-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.photo-grid-4 > * { min-width: 0; }
 .route-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 .route-pick-btn { flex-direction: column; gap: 2px; min-height: 76px; padding: 8px 4px; width: 100%; }
 .route-pick-code { font-size: 26px; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }

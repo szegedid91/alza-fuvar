@@ -249,6 +249,7 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
     // read.isPending is függőség: a kiolvasás KÖZBEN készült (még fel nem töltött) fotó a végén sorra kerül
   }, [photos, fill, read.isPending]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const savedShown = (saved ?? []).filter((p) => !fill || !photos.some((x) => x.path === p.storage_path))
   if (readOnly) {
     return (saved?.length ?? 0) > 0 ? (
       <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
@@ -258,16 +259,17 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
   }
 
   return (
-    <div className="stack" style={{ gap: 8, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
+    // kitöltő módban tömör: nincs elválasztó vonal, a képek négyesével állnak, az AI-jelzés egy sor (ne kelljen görgetni)
+    <div className="stack" style={fill ? { gap: 6 } : { gap: 8, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
       {!fill && <div className="small" style={{ fontWeight: 700 }}><Icon name="camera" size={16} style={{ verticalAlign: -3 }} /> Fotó a box kijelzőjéről</div>}
       {/* kitöltő módban, amíg nincs fotó: egy nagy gomb — egy koppintás a kamera */}
       {fill && photos.length === 0 && savedPaths.length === 0 && (
-        <button type="button" className="btn" style={{ minHeight: 64, fontSize: 17 }} onClick={() => setCamOpen(true)}>
+        <button type="button" className="btn" style={{ minHeight: 58, fontSize: 17 }} onClick={() => setCamOpen(true)}>
           <Icon name="camera" size={24} />Fotó a kijelzőről
         </button>
       )}
       {(!fill || photos.length > 0 || savedPaths.length > 0) && (
-      <div className="grid-3" style={{ gap: 6 }}>
+      <div className={fill ? 'photo-grid-4' : 'grid-3'} style={{ gap: 6 }}>
         {photos.map((p, i) => (
           <PhotoSlot key={i} label={photoLabel(i)} photo={p} onCapture={(cp) => { setAi(null); setPhotos((prev) => prev.map((x, j) => (j === i ? cp : x))) }} />
         ))}
@@ -315,14 +317,15 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
         <button type="button" className="link-btn tiny" style={{ padding: 0, textAlign: 'left' }} onClick={() => resetDiffSent(stop.id)}>az eltérés-fotók még nem mentek el — küldés újra</button>
       )}
       {ai && (
-        <div className="tiny" style={{ padding: '6px 8px', borderRadius: 8, background: 'var(--primary-ghost)' }}>
+        <div className="tiny" style={fill ? { color: 'var(--text-dim)' } : { padding: '6px 8px', borderRadius: 8, background: 'var(--primary-ghost)' }}>
           {/* Magyarázat nélkül: csak annyi, hogy gépi olvasat, és át kell nézni */}
           <strong>AI olvasat</strong> — nem 100%, ellenőrizd a számokat.
         </div>
       )}
-      {(saved?.length ?? 0) > 0 && (
+      {/* a korábban feltöltött képek; kitöltő módban azok nem, amik fent (a most készültek között) már látszanak */}
+      {savedShown.length > 0 && (
         <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
-          {saved!.map((p) => p.storage_path && (
+          {savedShown.map((p) => p.storage_path && (
             <div key={p.id} style={{ width: 64, position: 'relative' }}>
               <PhotoThumb path={p.storage_path} />
               {p.sent_at && <span className="badge success" style={{ position: 'absolute', right: 2, bottom: 2, fontSize: 9, padding: '0 4px' }}>küldve</span>}
