@@ -55,7 +55,20 @@ export function rememberFieldBlob(id: string, stopId: string, field: string, blo
   while (blobs.size > MAX_REMEMBERED) { const oldest = blobs.keys().next().value; if (oldest === undefined) break; blobs.delete(oldest) }
   bump()
 }
-export const forgetFieldBlob = (id: string): void => { if (blobs.delete(id)) bump() }
+export const forgetFieldBlob = (id: string): void => {
+  const url = previews.get(id)
+  if (url) { try { URL.revokeObjectURL(url) } catch { /* nem kritikus */ } previews.delete(id) }
+  if (blobs.delete(id)) bump()
+}
+// a helyben lévő kép előnézete (a feltöltés alatt is látszik) — egyszer készül el, törléskor felszabadul
+const previews = new Map<string, string>()
+export function fieldPreviewUrl(id: string): string | null {
+  const hit = previews.get(id)
+  if (hit) return hit
+  const blob = blobs.get(id)?.blob
+  if (!blob) return null
+  try { const url = URL.createObjectURL(blob); previews.set(id, url); return url } catch { return null }
+}
 export const fieldBlob = (id: string): Blob | null => blobs.get(id)?.blob ?? null
 export const hasFieldBlob = (id: string): boolean => blobs.has(id)
 // egy megálló helyben meglévő képei (a még sorban állók is)
@@ -119,3 +132,13 @@ export function diffCaption(p: { boxName?: string | null; boxCode?: string | nul
   const what = `${fieldMsg(p.field)}${p.counter > 0 ? `: ${p.counter} db` : ''}`
   return box ? `${box} – ${what}` : what
 }
+
+// ---- „Előbb a fotó, utána a fajta”: a hibák vegyesen jönnek, ahogy a futár sorban olvassa be a csomagokat —
+// ezért a futár lefotózza a csomagot, és EGY koppintással megmondja, milyen eltérés. A csoportosítást az app végzi. ----
+
+// A választó gombjainak sorrendje: elöl a leggyakoribbak (a csoport forgalma szerint), a ritkák a végén
+export const PICK_ORDER: DiffFieldKey[] = ['invalid_code', 'do_not_place', 'nf', 'oversize', 'cancelled', 'missorted', 'returned', 'left_on_car', 'shortage']
+
+// A számláló a fotó után: legalább annyi, ahány fotó van a fajtából (ha egy képen több csomag van, a futár átírhatja;
+// ha a kijelző kiolvasása már nagyobb számot írt be, az marad)
+export const counterAfterPhoto = (current: number, photosOfType: number): number => Math.max(current || 0, photosOfType)

@@ -10,6 +10,7 @@ import RequireCheckin from '../components/RequireCheckin'
 import StopPhotos, { type StopPhotosHandle } from '../components/StopPhotos'
 import StopItems, { type StopItem } from '../components/StopItems'
 import FieldPhotos from '../components/FieldPhotos'
+import DiffCapture from '../components/DiffCapture'
 import PhotoThumb from '../components/PhotoThumb'
 import { countFieldPhotos, fieldMsg, fieldPhotoList, groupFieldPhotos, markDiffSent, resetDiffSent, type FieldPhoto } from '../lib/stopFieldPhotos'
 import { sheetState } from '../lib/diffSheet'
@@ -675,6 +676,9 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
 
       <StopPhotos ref={photosRef} fill stop={stop} boxLabel={`${stop.box_code ? stop.box_code + ' · ' : ''}${name}`} boxAddress={box?.address ?? null}
         courierName={courierName} onPatch={onPatch} items={items ?? []} seqLabel={seqLabel} fieldPhotos={fieldPhotos} onSent={markMainSent} />
+
+      {/* Hibás csomag: előbb fotó, utána egy koppintás a fajtára — a hibák vegyesen jönnek, a csoportosítást az app végzi */}
+      <DiffCapture stop={stop} fieldPhotos={fieldPhotos} onPatch={onPatch} />
 
       <NumField big label="Behelyezett csomag (db)" value={stop.placed} resetKey={resetKey} onCommit={(v) => onPatch({ [placed.key]: v })} highlight />
 

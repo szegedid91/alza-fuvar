@@ -1,12 +1,10 @@
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
-import { useWorkspace } from '../context/WorkspaceContext'
-import { useAuth } from '../context/AuthContext'
-import { submitNow } from '../lib/outbox'
 import { toast } from '../lib/toast'
 import { errMsg } from '../lib/errors'
-import { forgetFieldBlob, rememberFieldBlob, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { fieldPreviewUrl, fieldShotsVersion, forgetFieldBlob, localFieldShots, subscribeFieldShots, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { useAddFieldPhoto } from '../hooks/useAddFieldPhoto'
 import CameraCapture from './CameraCapture'
 import PhotoThumb from './PhotoThumb'
 import ConfirmButton from './ConfirmButton'
@@ -14,41 +12,21 @@ import Icon from './Icon'
 
 // Fotó egy eltérés-számláló mellé a Box-lapon (pl. egy kép több túlméretes csomagról).
 // A kép az elkészültekor azonnal mentődik — a helyi soron át, gyenge netnél sorba áll és később felmegy.
+// Itt látszanak azok a képek is, amiket a futár a nagy „Eltérés fotó” gombbal készített és ehhez a fajtához sorolt.
 export default function FieldPhotos({ stopId, field, label, photos }: { stopId: string; field: string; label: string; photos: FieldPhoto[] }) {
-  const { currentWorkspaceId } = useWorkspace()
-  const { profile } = useAuth()
   const qc = useQueryClient()
   const [cam, setCam] = useState(false)
-  // a most készült képek helyben is megvannak: azonnal látszanak, akkor is, ha a feltöltés még sorban áll
-  const [local, setLocal] = useState<{ id: string; url: string; queued?: boolean }[]>([])
-  const invalidate = () => void qc.invalidateQueries({ queryKey: ['stop-field-photos'] })
-
-  const add = useMutation({
-    mutationFn: async (shot: { id: string; blob: Blob }) => {
-      if (!currentWorkspaceId) throw new Error('Nincs kiválasztott munkaterület')
-      const r = await submitNow({
-        id: shot.id, table: 'box_stop_field_photos', op: 'insert', label: `Eltérés-fotó (${label})`,
-        values: { id: shot.id, workspace_id: currentWorkspaceId, stop_id: stopId, field, storage_path: null, created_by: profile?.id ?? null },
-        photo: { workspaceId: currentWorkspaceId, folder: `boxfields/${stopId}`, id: shot.id, column: 'storage_path', blob: shot.blob },
-      })
-      return r.queued
-    },
-    onSuccess: (queued, shot) => {
-      invalidate()
-      if (!queued) return
-      setLocal((p) => p.map((x) => (x.id === shot.id ? { ...x, queued: true } : x)))
-      toast.info('Nincs net — a fotó sorba állt, kapcsolatnál felmegy.')
-    },
-    onError: (e, shot) => { forgetFieldBlob(shot.id); setLocal((p) => p.filter((x) => x.id !== shot.id)); toast.error(errMsg(e, 'A fotó mentése nem sikerült')) },
-  })
+  useSyncExternalStore(subscribeFieldShots, fieldShotsVersion)
+  const add = useAddFieldPhoto(stopId)
   const remove = useMutation({
     mutationFn: async (id: string) => { const { error } = await supabase.from('box_stop_field_photos').delete().eq('id', id); if (error) throw error },
-    onSuccess: (_d, id) => { forgetFieldBlob(id); setLocal((p) => p.filter((x) => x.id !== id)); invalidate() },
+    onSuccess: (_d, id) => { forgetFieldBlob(id); void qc.invalidateQueries({ queryKey: ['stop-field-photos'] }) },
     onError: (e) => toast.error(errMsg(e, 'A törlés nem sikerült')),
   })
 
   const saved = photos.filter((p) => !!p.storage_path)
-  const pending = local.filter((l) => !saved.some((p) => p.id === l.id))
+  // a most készült, még fel nem töltött (vagy sorban álló) képek: helyben megvannak, azonnal látszanak
+  const pending = localFieldShots(stopId).filter((s) => s.field === field && !saved.some((p) => p.id === s.id))
   const count = saved.length + pending.length
 
   return (
@@ -65,17 +43,20 @@ export default function FieldPhotos({ stopId, field, label, photos }: { stopId: 
               <ConfirmButton className="link-btn tiny" confirmLabel="biztos?" onConfirm={() => remove.mutate(p.id)}>törlés</ConfirmButton>
             </div>
           ))}
-          {pending.map((l) => (
-            <div key={l.id} style={{ minWidth: 0 }}>
-              <img src={l.url} alt={`${label} fotó`} className="thumb" />
-              <span className="tiny muted" style={{ display: 'block', textAlign: 'center' }}>{l.queued ? 'sorban áll' : 'mentés…'}</span>
-            </div>
-          ))}
+          {pending.map((l) => {
+            const url = fieldPreviewUrl(l.id)
+            return (
+              <div key={l.id} style={{ minWidth: 0 }}>
+                {url ? <img src={url} alt={`${label} fotó`} className="thumb" /> : <div className="thumb thumb-empty" />}
+                <span className="tiny muted" style={{ display: 'block', textAlign: 'center' }}>feltöltés…</span>
+              </div>
+            )
+          })}
         </div>
       )}
       {cam && (
         <CameraCapture title={`${label} — fotó`} onCancel={() => setCam(false)}
-          onCapture={(blob, url) => { const id = crypto.randomUUID(); rememberFieldBlob(id, stopId, field, blob); setLocal((p) => [...p, { id, url }]); setCam(false); add.mutate({ id, blob }) }} />
+          onCapture={(blob, url) => { try { URL.revokeObjectURL(url) } catch { /* nem kritikus */ } setCam(false); add.mutate({ id: crypto.randomUUID(), field, blob }) }} />
       )}
     </div>
   )

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countFieldPhotos, diffCaption, fieldBlob, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, markDiffSent, pendingDiffGroups, rememberFieldBlob, resetDiffSent, sentDiffIds, subscribeFieldShots } from './stopFieldPhotos'
+import { PICK_ORDER, counterAfterPhoto, countFieldPhotos, diffCaption, fieldBlob, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, markDiffSent, pendingDiffGroups, rememberFieldBlob, resetDiffSent, sentDiffIds, subscribeFieldShots } from './stopFieldPhotos'
 
 const row = (id: string, stop: string, field: string, path: string | null = `p/${id}.jpg`) => ({ id, stop_id: stop, field, storage_path: path })
 
@@ -68,5 +68,19 @@ describe('eltérés-fotók küldése a csoportba — fajtánként külön üzene
     resetDiffSent('sQ')
     expect(sentDiffIds('sQ')).toEqual([])
     expect(pendingDiffGroups([{ id: 'a', field: 'nf' }], sentDiffIds('sQ'))).toEqual([{ field: 'nf', ids: ['a'] }])
+  })
+})
+
+describe('előbb a fotó, utána a fajta', () => {
+  it('a választóban minden eltérés-fajta pontosan egyszer szerepel, elöl a leggyakoribbak', () => {
+    expect([...PICK_ORDER].sort()).toEqual(['cancelled', 'do_not_place', 'invalid_code', 'left_on_car', 'missorted', 'nf', 'oversize', 'returned', 'shortage'])
+    expect(PICK_ORDER.slice(0, 3)).toEqual(['invalid_code', 'do_not_place', 'nf'])
+    expect(PICK_ORDER).not.toContain('placed')
+  })
+  it('a számláló legalább annyi lesz, ahány fotó van a fajtából — a már beírt nagyobb szám megmarad', () => {
+    expect(counterAfterPhoto(0, 1)).toBe(1)
+    expect(counterAfterPhoto(1, 2)).toBe(2)
+    expect(counterAfterPhoto(5, 2)).toBe(5)
+    expect(counterAfterPhoto(Number.NaN, 3)).toBe(3)
   })
 })
