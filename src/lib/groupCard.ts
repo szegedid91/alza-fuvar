@@ -1,6 +1,6 @@
-// Elválasztó kártya a csoportba menő képek közé. A WhatsApp akkor rakja a képeket egy albumba (egy buborékba), ha
-// egyszerre mennek — ezért az összes kép EGY megosztásban megy, és a fajtákat az albumon belül nagy betűs kártyák
-// jelölik („ÉRVÉNYTELEN KÓD — a következő 2 kép”), utánuk jönnek annak a fajtának a képei.
+// Elválasztó kártya az eltérés-fotók albumába. A box üzenete (a szöveg a kijelzőfotóval) külön megy elöl; utána az
+// eltérés-fotók EGY megosztásban, szöveg nélkül — így a WhatsApp egy albumba (egy buborékba) rakja őket. A fajtákat az
+// albumon belül nagy betűs kártyák jelölik („ÉRVÉNYTELEN KÓD — a következő 2 kép”), utánuk jönnek a fajta képei.
 // A kártya négyzetes és a szöveg középen van: az album kis csempéin és megnyitva is olvasható. A képek változatlanok.
 //
 // SZINKRON készül (toDataURL): a megosztást a böngésző csak a koppintáson belül engedi, várakozni nem lehet.

@@ -37,8 +37,8 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); fo
 
 const stop = { id: 'stop-9', box_code: 'AB1234', box_name: 'Teszt box', note: 'tele volt', placed: 12, missorted: 0, nf: 0, oversize: 2, shortage: 0, returned: 0, invalid_code: 0, do_not_place: 1, cancelled: 0, damaged: 0, left_on_car: 0 } as unknown as BoxStop
 
-describe('StopPhotos — eltérés-fotók a csoportba, egy küldésben (albumként)', () => {
-  it('minden eltérés-fotó a box üzenetével együtt megy, fajtánként egymás után; ami kiment, megjegyződik, az utólag készült kép külön küldhető', async () => {
+describe('StopPhotos — küldés a csoportba: elöl a szöveg, utána külön az eltérés-fotók albuma', () => {
+  it('a box üzenetébe nem kerül eltérés-fotó; utána az összes eltérés-fotó EGY megosztásban megy, szöveg nélkül, fajtánként egymás után', async () => {
     const nhb = new Blob(['nhb'], { type: 'image/jpeg' })
     const big1 = new Blob(['big1'], { type: 'image/jpeg' })
     const big2 = new Blob(['big2'], { type: 'image/jpeg' })
@@ -60,34 +60,38 @@ describe('StopPhotos — eltérés-fotók a csoportba, egy küldésben (albumké
     })
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
     const diffButton = () => [...host.querySelectorAll('button')].map((b) => b.textContent ?? '').filter((t) => t.includes('Eltérés-fotók küldése'))
-    // az áttekintő nézetben a még el nem küldött eltérés-fotókra egy gomb van
     expect(diffButton()).toEqual(['Eltérés-fotók küldése (3 kép)'])
 
-    // 1) a box üzenete: EGY megosztás, benne minden eltérés-fotó fajtánként egymás után (túlméretes, utána ne helyezd be);
-    //    másik megálló képe nem megy; a szöveg megmondja, miből hány kép van
+    // 1) a box üzenete megy ELŐL: itt nincs kijelzőfotó, ezért a szöveg megy — eltérés-fotó és róluk szóló sor nélkül
     let res: unknown
     await act(async () => { res = await ref.current!.share() })
     expect(res).toBe('shared')
-    expect(openWhatsApp).not.toHaveBeenCalled()
+    expect(sharePhotos).not.toHaveBeenCalled()
+    const mainText = openWhatsApp.mock.calls[0][0] as string
+    expect(mainText).not.toContain('Eltérés-fotók')
+    expect(mainText.split('\n')[0]).toContain('3/12. box – AB1234 · Teszt box')
+    expect(mainText.split('\n').pop()).toBe('Megjegyzés: tele volt')
+    // az eltérés-fotók ettől még várakoznak
+    expect(diffButton()).toEqual(['Eltérés-fotók küldése (3 kép)'])
+
+    // 2) utána az eltérés-fotók albuma: EGY megosztás, fajtánként egymás után (túlméretes, utána ne helyezd be),
+    //    SZÖVEG NÉLKÜL (különben a WhatsApp az utolsó képet a szöveggel külön buborékba tenné); másik megálló képe nem megy
+    await act(async () => { res = await ref.current!.shareDiffs() })
+    expect(res).toBe('shared')
     expect(sharePhotos).toHaveBeenCalledTimes(1)
     const [blobs, text] = sharePhotos.mock.calls[0] as [Blob[], string]
     expect(blobs).toEqual([big1, big2, nhb])
-    const lines = text.split('\n')
-    expect(lines).toContain('Eltérés-fotók: Túlméretes, nem fér be 2 kép · Ne helyezd be 1 kép')
-    expect(lines[lines.length - 1]).toBe('Megjegyzés: tele volt')
+    expect(text).toBe('')
     // ami kiment, megjegyződik, és nem kínálja újra
     expect(sentDiffIds('stop-9')).toEqual(['f2', 'f3', 'f1'])
     expect(diffButton()).toEqual([])
 
-    // 2) a küldés UTÁN készült kép külön küldhető — az is egy megosztás, a saját rövid szövegével
+    // 3) a küldés UTÁN készült kép újra sorra kerül
     const late = new Blob(['late'], { type: 'image/jpeg' })
     await act(async () => { rememberFieldBlob('f4', 'stop-9', 'nf', late) })
     expect(diffButton()).toEqual(['Eltérés-fotók küldése (1 kép)'])
-    await act(async () => { res = await ref.current!.shareDiffs() })
-    expect(res).toBe('shared')
-    const [blobs2, text2] = sharePhotos.mock.calls[1] as [Blob[], string]
-    expect(blobs2).toEqual([late])
-    expect(text2).toBe('3/12. box – AB1234 · Teszt box – Teszt Elek\nEltérés-fotók: Nem fért be (nincs szabad fiók) 1 kép')
+    await act(async () => { await ref.current!.shareDiffs() })
+    expect((sharePhotos.mock.calls[1] as [Blob[], string])[0]).toEqual([late])
     expect(diffButton()).toEqual([])
   })
 })

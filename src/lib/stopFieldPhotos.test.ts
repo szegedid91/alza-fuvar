@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countFieldPhotos, fieldBlob, fieldPhotoLine, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, markDiffSent, pendingDiffGroups, rememberFieldBlob, resetDiffSent, sentDiffIds, subscribeFieldShots, withGroupCards } from './stopFieldPhotos'
+import { countFieldPhotos, fieldBlob, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, markDiffSent, pendingDiffGroups, rememberFieldBlob, resetDiffSent, sentDiffIds, subscribeFieldShots, withGroupCards } from './stopFieldPhotos'
 
 const row = (id: string, stop: string, field: string, path: string | null = `p/${id}.jpg`) => ({ id, stop_id: stop, field, storage_path: path })
 
@@ -26,7 +26,7 @@ describe('eltérés-fotók a Box-lapon', () => {
   })
 })
 
-describe('eltérés-fotók küldése a csoportba — egy albumban, fajtánként elválasztva', () => {
+describe('eltérés-fotók küldése a csoportba — külön albumban, fajtánként elválasztva', () => {
   it('a sorrend a számlálóké, fajtánként csoportosítva; a mentett és a helyben lévő kép nem duplázódik', () => {
     const g = groupFieldPhotos([row('1', 's1', 'do_not_place'), row('2', 's1', 'oversize'), row('3', 's1', 'do_not_place')])
     const order = fieldShareOrder(g.s1, [{ id: '3', field: 'do_not_place' }, { id: '9', field: 'oversize' }])
@@ -36,10 +36,6 @@ describe('eltérés-fotók küldése a csoportba — egy albumban, fajtánként 
     expect(pendingDiffGroups(order, ['2', '9', '1'])).toEqual([{ field: 'do_not_place', ids: ['3'] }])
     expect(pendingDiffGroups(order, ['2', '9', '1', '3'])).toEqual([])
     expect(fieldShareOrder(undefined, [])).toEqual([])
-  })
-  it('az üzenet sora megmondja, miből hány kép megy', () => {
-    expect(fieldPhotoLine([{ field: 'invalid_code', ids: ['a', 'b'] }, { field: 'do_not_place', ids: ['c'] }])).toBe('Eltérés-fotók: Érvénytelen kód 2 kép · Ne helyezd be 1 kép')
-    expect(fieldPhotoLine([])).toBeNull()
   })
   it('fajtánként egy elválasztó kártya, utána a fajta képei; a kártya megkapja, hány kép következik', () => {
     const blob = (t: string) => new Blob([t], { type: 'image/jpeg' })

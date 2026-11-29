@@ -595,9 +595,8 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
   const sentKey = `box-sent:${stop.id}`
   const [sent, setSent] = useState(() => { try { return localStorage.getItem(sentKey) === '1' } catch { return false } })
   const markSent = () => { setSent(true); try { localStorage.setItem(sentKey, '1') } catch { /* nem kritikus */ } }
-  // A küldés EGY megosztás: a kijelzőfotók és az eltérés-fotók együtt mennek (a WhatsApp így egy albumba rakja őket,
-  // a fajtákat elválasztó kártyák jelölik). „mainSent”: a box üzenete már kiment. Ha utána még készül eltérés-fotó,
-  // azt az app külön felkínálja.
+  // A küldés két lépés: előbb a box üzenete (a szöveg a kijelzőfotóval), utána külön az eltérés-fotók egy albumban,
+  // fajtánként elválasztó kártyával. „mainSent”: a box üzenete már kiment.
   const mainKey = `box-sent:${stop.id}:main`
   const [mainSent, setMainSent] = useState(() => { try { return localStorage.getItem(mainKey) === '1' } catch { return false } })
   const markMainSent = () => { setMainSent(true); try { localStorage.setItem(mainKey, '1') } catch { /* nem kritikus */ } }
@@ -608,7 +607,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
   // kész a küldés: a kijelzőfotó rendben, ÉS nincs várakozó eltérés-fotó — a még el nem küldött eltérés-fotót az app
   // mindig felkínálja (akkor is, ha a kijelzőfotó már korábban kiment, vagy a futár azt kihagyta)
   const allSent = mainDone && pendingDiffs === 0
-  // „még nem volt elküldve”: az egész küldés elölről (kijelzőfotók és eltérés-fotók együtt)
+  // „még nem volt elküldve”: az egész küldés elölről (a box üzenete, utána az eltérés-fotók)
   function restartSend() {
     setSent(false); setMainSent(false)
     try { localStorage.removeItem(sentKey); localStorage.removeItem(mainKey) } catch { /* nem kritikus */ }
@@ -637,7 +636,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
     setSharing(true)
     try { if ((await photosRef.current?.share()) === 'shared') markMainSent() } catch { /* a megosztás hibáját a fotó-rész jelzi */ } finally { setSharing(false) }
   }
-  // a box üzenete után készült, még el nem küldött eltérés-fotók (az elküldöttet a fotó-rész jegyzi meg)
+  // a második lépés: az eltérés-fotók albuma (az elküldöttet a fotó-rész jegyzi meg)
   async function sendDiff() {
     if (pendingDiffs === 0) return
     setSharing(true)
@@ -696,7 +695,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
       {/* A fő gomb: előbb küldés a csoportba, utána kész */}
       {mainDone && pendingDiffs > 0 ? (
         <>
-          <div className="small" style={{ textAlign: 'center' }}>Még {pendingDiffs} eltérés-fotó nincs elküldve.</div>
+          <div className="small" style={{ textAlign: 'center' }}>Most jönnek az eltérés-fotók: {pendingDiffs} kép, külön üzenetben.</div>
           <button type="button" className="btn" style={{ minHeight: 60, fontSize: 17 }} disabled={sharing} onClick={() => void sendDiff()}>
             <Icon name="send" />{sharing ? 'Megosztás…' : `Eltérés-fotók küldése (${pendingDiffs} kép)`}
           </button>
@@ -731,7 +730,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
             <Icon name={last ? 'flag' : 'check'} />{routeFinish ? 'Járat kész' : last ? 'Kész — vissza a járathoz' : 'Kész, következő box'}
           </button>
           {!filled && <div className="tiny muted" style={{ textAlign: 'center' }}>Írd be a behelyezett darabszámot.</div>}
-          {/* nem „újraküldés”: visszaáll oda, mintha még nem lett volna elküldve — így a kijelzőfotókkal együtt az eltérés-fotók is újra mennek */}
+          {/* nem „újraküldés”: visszaáll oda, mintha még nem lett volna elküldve — így a box üzenete után az eltérés-fotók is újra mennek */}
           <button type="button" className="link-btn tiny" style={{ alignSelf: 'center' }} disabled={sharing} onClick={restartSend}>még nem küldtem el — küldés elölről</button>
         </>
       )}

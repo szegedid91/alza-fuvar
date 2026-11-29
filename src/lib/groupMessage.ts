@@ -75,7 +75,8 @@ export async function sharePhotos(blobs: Blob[], text: string, baseName: string)
   if (!canShareFiles() || blobs.length === 0) return 'unsupported'
   const files = blobs.map((b, i) => new File([b], `${baseName}-${i + 1}.${mediaExt(b.type)}`, { type: baseMime(b.type) || 'image/jpeg' }))
   try {
-    await navigator.share({ files, text })
+    // szöveg nélkül (csak képek): a WhatsApp a szöveget az utolsó képhez köti és külön buborékba teszi — szöveg nélkül az album egyben marad
+    await navigator.share(text ? { files, text } : { files })
     return 'shared'
   } catch (e) {
     return e instanceof Error && e.name === 'AbortError' ? 'cancelled' : 'unsupported'

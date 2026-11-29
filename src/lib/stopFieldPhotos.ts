@@ -30,9 +30,9 @@ export function fieldPhotoList(byField: Record<string, FieldPhoto[]> | undefined
     .flatMap((field) => byField[field].filter((p) => !!p.storage_path).map((p) => ({ field, short: fieldShort(field), path: p.storage_path!, id: p.id })))
 }
 
-// ---- Küldés a csoportba: az eltérés-fotók a kijelzőfotókkal EGY megosztásban mennek (így a WhatsApp egy albumba rakja
-// őket), fajtánként egymás után, minden fajta előtt egy elválasztó kártyával. Ami a küldéskor még nem volt meg
-// (később készült kép), azt az app utána külön felkínálja. ----
+// ---- Küldés a csoportba: előbb a box üzenete megy (a szöveg a kijelzőfotóval), utána KÜLÖN az eltérés-fotók egy albumban:
+// fajtánként egymás után, minden fajta előtt egy elválasztó kártyával, szöveg nélkül. (A WhatsApp a megosztás szövegét az
+// utolsó képhez köti és külön buborékba teszi — ezért nem mehet minden egyben.) ----
 
 // az eltérés-fajta teljes neve, ahogy a csoportüzenetben is szerepel („Érvénytelen kód”, „Ne helyezd be”…)
 export const fieldMsg = (field: string): string => STOP_FIELDS.find((f) => f.key === field)?.msg ?? field
@@ -108,12 +108,6 @@ export function pendingDiffGroups(order: { id: string; field: string }[], sent: 
     if (last && last.field === p.field) last.ids.push(p.id); else out.push({ field: p.field, ids: [p.id] })
   }
   return out
-}
-
-// A csoportüzenet sora a képek sorrendjében: „Eltérés-fotók: Érvénytelen kód 2 kép · Ne helyezd be 1 kép”
-export function fieldPhotoLine(groups: DiffGroup[]): string | null {
-  if (groups.length === 0) return null
-  return `Eltérés-fotók: ${groups.map((g) => `${fieldMsg(g.field)} ${g.ids.length} kép`).join(' · ')}`
 }
 
 // A megosztás képsora: fajtánként egy elválasztó kártya, utána annak a fajtának a képei. A kártyát a hívó adja
