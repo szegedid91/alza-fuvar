@@ -5,7 +5,7 @@ import { useWorkspace } from '../context/WorkspaceContext'
 import { useToday } from '../hooks/useToday'
 import { recordStatusEvent } from '../lib/statusEvents'
 import { toast } from '../lib/toast'
-import { groupTarget, statusText, STATUS_META, type StatusKind, shareToGroup } from '../lib/groupMessage'
+import { groupTarget, statusText, STATUS_META, type StatusKind, openWhatsApp, shareToGroup } from '../lib/groupMessage'
 import { submitNow, enqueue, flushOutbox } from '../lib/outbox'
 import MultiShotCamera from './MultiShotCamera'
 import { useState, useEffect } from 'react'
@@ -177,14 +177,13 @@ export default function StatusCard({ roundsOver = false, onRoute = false }: { ro
                 if (sending || inactive(kind)) { e.preventDefault(); return }
                 if (needsConfirm(kind) && armed !== kind) { e.preventDefault(); setArmed(kind); return }
                 setArmed(null)
-                // a megosztás a koppintáson belül nyílik (a böngésző csak érintésre engedi)
+                // a WhatsApp a koppintáson belül nyílik, de nem új fülön: visszaváltáskor az app legyen elöl
                 e.preventDefault()
                 const at = new Date()
                 const t = statusText(kind, at, name, route)
-                // „Kiindultam”: a koppintás a megosztást nyitja — a navigációt utána a járat-kártya kínálja fel
+                // „Kiindultam”: a koppintás a WhatsAppot nyitja — a navigációt a visszaváltás után a járat-kártya kínálja fel
                 if (kind === 'departed') requestNavPrompt()
-                // a megosztás-menün át megy: a WhatsAppban elküldve a telefon magától visszalép az appba
-                void shareToGroup([], t)
+                openWhatsApp(t)
                 setSending(kind)
                 void record(kind, at).finally(() => setSending(null))
               }}>
@@ -222,7 +221,7 @@ export default function StatusCard({ roundsOver = false, onRoute = false }: { ro
         </div>
       )}
       <p className="tiny muted" style={{ margin: 0 }}>
-        Koppints: a megosztásnál válaszd a WhatsAppot és a csoportot — küldés után az app jön vissza.
+        Koppints: a WhatsApp a kész üzenettel nyílik, válaszd a csoportot és küldd el.
       </p>
     </div>
   )

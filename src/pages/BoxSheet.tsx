@@ -34,7 +34,7 @@ import { submitNow } from '../lib/outbox'
 import { useQueuedLoaded } from '../hooks/useOutbox'
 import { isStopFilled, mergeQueuedStops } from '../lib/queuedMerge'
 import { openNav, shouldNavAfterFill, canFinishRouteFromSheet, requestNavPrompt, type AfterFill } from '../lib/nav'
-import { shareToGroup, statusText } from '../lib/groupMessage'
+import { openWhatsApp, statusText } from '../lib/groupMessage'
 import { lateMinutes } from '../lib/routePlan'
 import { useMyRoutesToday } from '../hooks/useMyRoutesToday'
 import { useRouteStops } from '../hooks/useRouteStops'
@@ -740,7 +740,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
               const at = new Date()
               navigate('/', { state: { finishBox: stop.box_id, routeDoneAt: at.toISOString() } })
               if (after.depot) requestNavPrompt(after.depot)
-              void shareToGroup([], statusText('done', at, courierName, after.routeCode ?? null))
+              openWhatsApp(statusText('done', at, courierName, after.routeCode ?? null))
               return
             }
             // a navigáció a koppintáson belül nyílik (különben a telefon rákérdezne); a box lezárását a járat-kártya végzi

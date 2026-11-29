@@ -71,20 +71,16 @@ describe('shareToGroup — jelzés a megosztás-menün át (küldés után a tel
   it('kép nélkül a szöveg megy a megosztás-menün át; ha az nincs, a WhatsApp közvetlenül nyílik', async () => {
     const direct = vi.fn()
     const share = vi.fn(async () => undefined)
-    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, phone: true, nav: { share, canShare: () => true } })).toBe('shared')
+    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, nav: { share, canShare: () => true } })).toBe('shared')
     expect(share).toHaveBeenCalledWith({ text: 'Elszámoltam' })
     expect(direct).not.toHaveBeenCalled()
     // megszakítás: nem nyílik helyette semmi
     const abort = Object.assign(new Error('megszakítva'), { name: 'AbortError' })
-    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, phone: true, nav: { share: async () => { throw abort }, canShare: () => true } })).toBe('cancelled')
+    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, nav: { share: async () => { throw abort }, canShare: () => true } })).toBe('cancelled')
     expect(direct).not.toHaveBeenCalled()
     // a megosztás nem megy (régi böngésző / hiba): közvetlen megnyitás
-    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, phone: true, nav: { share: async () => { throw new Error('nem megy') }, canShare: () => false } })).toBe('direct')
-    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, phone: true, nav: {} as never })).toBe('direct')
-    // gépen (nem telefonon) a megosztás-menü helyett mindig a közvetlen megnyitás megy
-    const deskShare = vi.fn(async () => undefined)
-    expect(await shareToGroup([], 'Megérkeztem', 'x', { direct, phone: false, nav: { share: deskShare, canShare: () => true } })).toBe('direct')
-    expect(deskShare).not.toHaveBeenCalled()
-    expect(direct).toHaveBeenCalledTimes(3)
+    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, nav: { share: async () => { throw new Error('nem megy') }, canShare: () => false } })).toBe('direct')
+    expect(await shareToGroup([], 'Elszámoltam', 'x', { direct, nav: {} as never })).toBe('direct')
+    expect(direct).toHaveBeenCalledTimes(2)
   })
 })

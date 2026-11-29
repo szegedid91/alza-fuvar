@@ -24,11 +24,7 @@ vi.mock('../lib/outbox', () => ({ submitNow: vi.fn() }))
 vi.mock('../lib/toast', () => ({ toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() } }))
 vi.mock('./PhotoThumb', () => ({ default: () => null }))
 vi.mock('./CameraCapture', () => ({ default: () => null }))
-vi.mock('../lib/groupMessage', () => ({
-  canShareFiles: () => true, sharePhotos: (...a: unknown[]) => sharePhotos(...a), openWhatsApp: (...a: unknown[]) => openWhatsApp(...a),
-  // csak szöveg: a tesztben ugyanoda fut be, ahová a közvetlen megnyitás (a szöveget ott ellenőrizzük)
-  shareToGroup: async (_blobs: Blob[], text: string) => { openWhatsApp(text); return 'shared' },
-}))
+vi.mock('../lib/groupMessage', () => ({ canShareFiles: () => true, sharePhotos: (...a: unknown[]) => sharePhotos(...a), openWhatsApp: (...a: unknown[]) => openWhatsApp(...a) }))
 
 import StopPhotos, { type StopPhotosHandle } from './StopPhotos'
 import { forgetFieldBlob, rememberFieldBlob, sentDiffIds } from '../lib/stopFieldPhotos'
