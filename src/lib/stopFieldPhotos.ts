@@ -30,19 +30,29 @@ export function fieldPhotoList(byField: Record<string, FieldPhoto[]> | undefined
     .flatMap((field) => byField[field].filter((p) => !!p.storage_path).map((p) => ({ field, short: fieldShort(field), path: p.storage_path!, id: p.id })))
 }
 
-// ---- Küldés a csoportba: az eltérés-fotók a kijelzőfotók UTÁN mennek, fajtánként egymás mellett ----
+// ---- Küldés a csoportba: az eltérés-fotók a kijelzőfotó UTÁN, fajtánként KÜLÖN üzenetben mennek, saját szöveggel ----
+// (A WhatsApp egy megosztáshoz egyetlen szöveget enged, ezért fajtánként külön megosztás kell; az app sorban kínálja őket.)
 
-// A most készült képek a memóriában (a megosztást a böngéző csak koppintásra engedi, letöltésre várni akkor már nem lehet;
+// az eltérés-fajta teljes neve, ahogy a csoportüzenetben is szerepel („Érvénytelen kód”, „Ne helyezd be”…)
+export const fieldMsg = (field: string): string => STOP_FIELDS.find((f) => f.key === field)?.msg ?? field
+
+// Közös, feliratkozható állapot: a most készült képek és az, hogy melyik kép ment már ki a csoportba.
+let version = 0
+const listeners = new Set<() => void>()
+const bump = () => { version++; listeners.forEach((l) => l()) }
+export function subscribeFieldShots(cb: () => void): () => void { listeners.add(cb); return () => { listeners.delete(cb) } }
+export const fieldShotsVersion = (): number => version
+
+// A most készült képek a memóriában (a megosztást a böngésző csak koppintásra engedi, letöltésre várni akkor már nem lehet;
 // a sorban álló, még fel nem töltött kép pedig máshonnan nem is érhető el). A legrégebbiek kiesnek, hogy ne nőjön a végtelenbe.
 const MAX_REMEMBERED = 60
 const blobs = new Map<string, { stopId: string; field: string; blob: Blob }>()
-// az eltérés-fajta teljes neve, ahogy a csoportüzenetben is szerepel („Érvénytelen kód”, „Ne helyezd be”…)
-export const fieldMsg = (field: string): string => STOP_FIELDS.find((f) => f.key === field)?.msg ?? field
 export function rememberFieldBlob(id: string, stopId: string, field: string, blob: Blob): void {
   blobs.delete(id); blobs.set(id, { stopId, field, blob })
   while (blobs.size > MAX_REMEMBERED) { const oldest = blobs.keys().next().value; if (oldest === undefined) break; blobs.delete(oldest) }
+  bump()
 }
-export const forgetFieldBlob = (id: string): void => { blobs.delete(id) }
+export const forgetFieldBlob = (id: string): void => { if (blobs.delete(id)) bump() }
 export const fieldBlob = (id: string): Blob | null => blobs.get(id)?.blob ?? null
 export const hasFieldBlob = (id: string): boolean => blobs.has(id)
 // egy megálló helyben meglévő képei (a még sorban állók is)
@@ -50,7 +60,7 @@ export function localFieldShots(stopId: string): { id: string; field: string }[]
   return [...blobs.entries()].filter(([, v]) => v.stopId === stopId).map(([id, v]) => ({ id, field: v.field }))
 }
 
-// A megosztás sorrendje: a számlálók sorrendjében, fajtánként csoportosítva; a mentett és a helyben lévő kép nem duplázódik
+// A küldés sorrendje: a számlálók sorrendjében, fajtánként csoportosítva; a mentett és a helyben lévő kép nem duplázódik
 export function fieldShareOrder(byField: Record<string, FieldPhoto[]> | undefined, local: { id: string; field: string }[]): { id: string; field: string }[] {
   const all = new Map<string, string>()
   for (const [field, list] of Object.entries(byField ?? {})) for (const p of list) all.set(p.id, field)
@@ -60,26 +70,40 @@ export function fieldShareOrder(byField: Record<string, FieldPhoto[]> | undefine
   return [...all.entries()].map(([id, field]) => ({ id, field })).sort((a, b) => rank(a.field) - rank(b.field))
 }
 
-// A csoportüzenet sora a képek sorrendjében: „Eltérés-fotók: Túlméretes, nem fér be 2 db · Ne helyezd be 1 db” — ebből látszik, melyik kép mi
-export function fieldPhotoLine(list: { field: string }[]): string | null {
-  if (list.length === 0) return null
-  const counts = new Map<string, number>()
-  for (const p of list) counts.set(p.field, (counts.get(p.field) ?? 0) + 1)
-  return `Eltérés-fotók: ${[...counts.entries()].map(([f, n]) => `${fieldMsg(f)} ${n} db`).join(' · ')}`
+// Melyik kép ment már ki a csoportba — a készüléken jegyezzük (a WhatsAppból visszatérve az app újra is töltődhet).
+// A kulcs „box-sent:” kezdetű, így a tesztnap újraindítása ezt is törli.
+const sentKey = (stopId: string) => `box-sent:${stopId}:diff`
+const sentCache = new Map<string, string[]>()
+export function sentDiffIds(stopId: string): string[] {
+  const hit = sentCache.get(stopId)
+  if (hit) return hit
+  let ids: string[] = []
+  try { const raw = localStorage.getItem(sentKey(stopId)); const j: unknown = raw ? JSON.parse(raw) : []; if (Array.isArray(j)) ids = j.filter((x): x is string => typeof x === 'string') } catch { /* nincs tár / hibás adat: semmi nem számít elküldöttnek */ }
+  sentCache.set(stopId, ids)
+  return ids
+}
+export function markDiffSent(stopId: string, ids: string[]): void {
+  const next = [...new Set([...sentDiffIds(stopId), ...ids])]
+  sentCache.set(stopId, next)
+  try { localStorage.setItem(sentKey(stopId), JSON.stringify(next)) } catch { /* nem kritikus */ }
+  bump()
 }
 
-// A megosztás képsora: fajtánként egy elválasztó kártya, utána annak a fajtának a képei. A kártyát a hívó adja
-// (böngészőben rajzolt kép); ahol nem készíthető, a képek kártya nélkül, de ugyanebben a sorrendben mennek.
-export function withGroupCards<T extends { field: string; blob: Blob }>(shots: T[], makeCard: (field: string, count: number) => Blob | null): Blob[] {
-  const out: Blob[] = []
-  let i = 0
-  while (i < shots.length) {
-    let j = i
-    while (j < shots.length && shots[j].field === shots[i].field) j++
-    const card = makeCard(shots[i].field, j - i)
-    if (card) out.push(card)
-    for (let k = i; k < j; k++) out.push(shots[k].blob)
-    i = j
+// A még el nem küldött képek fajtánként, a küldés sorrendjében — ezeket kínálja az app egymás után
+export interface DiffGroup { field: string; ids: string[] }
+export function pendingDiffGroups(order: { id: string; field: string }[], sent: string[]): DiffGroup[] {
+  const done = new Set(sent)
+  const out: DiffGroup[] = []
+  for (const p of order) {
+    if (done.has(p.id)) continue
+    const last = out[out.length - 1]
+    if (last && last.field === p.field) last.ids.push(p.id); else out.push({ field: p.field, ids: [p.id] })
   }
   return out
+}
+
+// Egy fajta üzenete: első sor a box (és ki küldi), alatta a fajta a darabszámmal és a képek számával
+export function diffGroupText(p: { head: string; field: string; counter: number; photos: number }): string {
+  const what = `${fieldMsg(p.field)}${p.counter > 0 ? `: ${p.counter} db` : ''}`
+  return `${p.head}\n${what} – ${p.photos} kép`
 }

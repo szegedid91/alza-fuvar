@@ -11,7 +11,8 @@ import StopPhotos, { type StopPhotosHandle } from '../components/StopPhotos'
 import StopItems, { type StopItem } from '../components/StopItems'
 import FieldPhotos from '../components/FieldPhotos'
 import PhotoThumb from '../components/PhotoThumb'
-import { countFieldPhotos, fieldPhotoList, groupFieldPhotos, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { countFieldPhotos, fieldMsg, fieldPhotoList, groupFieldPhotos, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { useDiffSendQueue } from '../hooks/useDiffSendQueue'
 import { BoxIssueButton } from '../components/BoxIssue'
 import InspectionGate from '../components/InspectionGate'
 import ConfirmButton from '../components/ConfirmButton'
@@ -594,6 +595,15 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
   const sentKey = `box-sent:${stop.id}`
   const [sent, setSent] = useState(() => { try { return localStorage.getItem(sentKey) === '1' } catch { return false } })
   const markSent = () => { setSent(true); try { localStorage.setItem(sentKey, '1') } catch { /* nem kritikus */ } }
+  // A küldés sorban megy: előbb a kijelzőfotó a számokkal, utána az eltérés-fotók FAJTÁNKÉNT külön üzenetben, saját szöveggel
+  // (a WhatsApp egy megosztáshoz egyetlen szöveget enged). „mainSent”: a kijelzőfotó üzenete már kiment.
+  const mainKey = `box-sent:${stop.id}:main`
+  const [mainSent, setMainSent] = useState(() => { try { return localStorage.getItem(mainKey) === '1' } catch { return false } })
+  const markMainSent = () => { setMainSent(true); try { localStorage.setItem(mainKey, '1') } catch { /* nem kritikus */ } }
+  const diffQueue = useDiffSendQueue(stop.id, fieldPhotos)
+  const nextDiff = diffQueue[0] ?? null
+  // kész a küldés: kézzel továbbléptek / box-hibát jelentettek, VAGY a kijelzőfotó kiment és nincs több várakozó eltérés-fotó
+  const allSent = sent || (mainSent && !nextDiff)
   const [sharing, setSharing] = useState(false)
   const extraFields = STOP_FIELDS.filter((f) => f.key !== 'placed')
   // A Box-hiba bejelentés a megjegyzésbe ír („Box-hiba: …”), de az nem eltérés: attól még ne nyíljon ki az Eltérések rész.
@@ -613,7 +623,13 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
 
   async function send() {
     setSharing(true)
-    try { if ((await photosRef.current?.share()) === 'shared') markSent() } catch { /* a megosztás hibáját a fotó-rész jelzi */ } finally { setSharing(false) }
+    try { if ((await photosRef.current?.share()) === 'shared') markMainSent() } catch { /* a megosztás hibáját a fotó-rész jelzi */ } finally { setSharing(false) }
+  }
+  // a soron következő eltérés-fajta képei (az elküldöttet a fotó-rész jegyzi meg, a sor magától lép tovább)
+  async function sendDiff() {
+    if (!nextDiff) return
+    setSharing(true)
+    try { await photosRef.current?.shareDiff(nextDiff.field, nextDiff.ids) } catch { /* a megosztás hibáját a fotó-rész jelzi */ } finally { setSharing(false) }
   }
   // Box-hiba: a bejelentés a megjegyzésbe kerül (így a box kitöltöttnek számít), és az üzenete már ment a csoportba
   function issueReported(kindLabel: string, note: string) {
@@ -635,7 +651,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
       </div>
 
       <StopPhotos ref={photosRef} fill stop={stop} boxLabel={`${stop.box_code ? stop.box_code + ' · ' : ''}${name}`} boxAddress={box?.address ?? null}
-        courierName={courierName} onPatch={onPatch} items={items ?? []} seqLabel={seqLabel} fieldPhotos={fieldPhotos} onSent={markSent} />
+        courierName={courierName} onPatch={onPatch} items={items ?? []} seqLabel={seqLabel} fieldPhotos={fieldPhotos} onSent={markMainSent} />
 
       <NumField big label="Behelyezett csomag (db)" value={stop.placed} resetKey={resetKey} onCommit={(v) => onPatch({ [placed.key]: v })} highlight />
 
@@ -666,7 +682,17 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
       <BoxIssueButton box={{ id: stop.box_id, code: stop.box_code, name: name || null }} stopId={stop.id} courierName={courierName} onReported={issueReported} />
 
       {/* A fő gomb: előbb küldés a csoportba, utána kész */}
-      {!sent ? (
+      {!allSent && mainSent && nextDiff ? (
+        <>
+          <div className="small" style={{ textAlign: 'center' }}>
+            A kijelzőfotó elküldve. {diffQueue.length > 1 ? `Még ${diffQueue.length} eltérés-üzenet van hátra.` : 'Még az eltérés-fotók vannak hátra.'}
+          </div>
+          <button type="button" className="btn" style={{ minHeight: 60, fontSize: 17 }} disabled={sharing} onClick={() => void sendDiff()}>
+            <Icon name="send" />{sharing ? 'Megosztás…' : `${fieldMsg(nextDiff.field)}: ${nextDiff.ids.length} kép küldése`}
+          </button>
+          <button type="button" className="link-btn tiny" style={{ alignSelf: 'center' }} onClick={markSent}>tovább küldés nélkül</button>
+        </>
+      ) : !allSent ? (
         <>
           <button type="button" className="btn" style={{ minHeight: 60, fontSize: 17 }} disabled={!filled || sharing} onClick={() => void send()}>
             <Icon name="send" />{sharing ? 'Megosztás…' : 'Küldés a csoportba'}

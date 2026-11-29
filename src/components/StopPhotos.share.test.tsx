@@ -27,18 +27,18 @@ vi.mock('./CameraCapture', () => ({ default: () => null }))
 vi.mock('../lib/groupMessage', () => ({ canShareFiles: () => true, sharePhotos: (...a: unknown[]) => sharePhotos(...a), openWhatsApp: (...a: unknown[]) => openWhatsApp(...a) }))
 
 import StopPhotos, { type StopPhotosHandle } from './StopPhotos'
-import { forgetFieldBlob, rememberFieldBlob } from '../lib/stopFieldPhotos'
+import { forgetFieldBlob, rememberFieldBlob, sentDiffIds } from '../lib/stopFieldPhotos'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let host: HTMLDivElement
 let root: Root
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); for (const id of ['f1', 'f2', 'f3']) forgetFieldBlob(id) })
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); for (const id of ['f1', 'f2', 'f3', 'masik']) forgetFieldBlob(id) })
 
 const stop = { id: 'stop-9', box_code: 'AB1234', box_name: 'Teszt box', note: 'tele volt', placed: 12, missorted: 0, nf: 0, oversize: 2, shortage: 0, returned: 0, invalid_code: 0, do_not_place: 1, cancelled: 0, damaged: 0, left_on_car: 0 } as unknown as BoxStop
 
-describe('StopPhotos — eltérés-fotók a csoportüzenetben', () => {
-  it('az eltérés-fotók a többi képpel együtt mennek, fajtánként csoportosítva, és a szöveg megmondja, miből hány van', async () => {
+describe('StopPhotos — eltérés-fotók a csoportba, fajtánként külön üzenetben', () => {
+  it('a kijelzőfotó üzenetébe nem kerül eltérés-fotó; minden fajta külön megy, saját szöveggel, és ami kiment, megjegyződik', async () => {
     const nhb = new Blob(['nhb'], { type: 'image/jpeg' })
     const big1 = new Blob(['big1'], { type: 'image/jpeg' })
     const big2 = new Blob(['big2'], { type: 'image/jpeg' })
@@ -56,20 +56,37 @@ describe('StopPhotos — eltérés-fotók a csoportüzenetben', () => {
     const ref = createRef<StopPhotosHandle>()
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     await act(async () => {
-      root.render(<QueryClientProvider client={qc}><StopPhotos ref={ref} fill stop={stop} boxLabel="AB1234 · Teszt box" courierName="Teszt Elek" onPatch={() => undefined} fieldPhotos={fieldPhotos} /></QueryClientProvider>)
+      root.render(<QueryClientProvider client={qc}><StopPhotos ref={ref} stop={stop} boxLabel="AB1234 · Teszt box" courierName="Teszt Elek" seqLabel="3/12" onPatch={() => undefined} fieldPhotos={fieldPhotos} /></QueryClientProvider>)
     })
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    // az áttekintő (nem kitöltő) nézetben fajtánként egy küldés gomb van, a számlálók sorrendjében
+    const diffButtons = () => [...host.querySelectorAll('button')].map((b) => b.textContent ?? '').filter((t) => t.includes('kép küldése'))
+    expect(diffButtons()).toEqual(['Túlméretes, nem fér be: 2 kép küldése', 'Ne helyezd be: 1 kép küldése'])
+
+    // 1) a kijelzőfotó üzenete: fotó nincs hozzá, ezért a szöveg megy — eltérés-fotó és külön sor nélkül
     let res: unknown
     await act(async () => { res = await ref.current!.share() })
     expect(res).toBe('shared')
-    expect(openWhatsApp).not.toHaveBeenCalled()
-    const [blobs, text] = sharePhotos.mock.calls[0] as [Blob[], string]
-    // a túlméretes képek egymás mellett (a mentett és a sorban álló is), utánuk a „ne helyezd be”; másik megálló képe nem megy
-    expect(blobs).toEqual([big1, big2, nhb])
-    const lines = text.split('\n')
-    expect(lines).toContain('Eltérés-fotók: Túlméretes, nem fér be 2 db · Ne helyezd be 1 db')
-    // a megjegyzés marad az utolsó sor
-    expect(lines[lines.length - 1]).toBe('Megjegyzés: tele volt')
-    forgetFieldBlob('masik')
+    expect(sharePhotos).not.toHaveBeenCalled()
+    const mainText = openWhatsApp.mock.calls[0][0] as string
+    expect(mainText).not.toContain('Eltérés-fotók')
+    expect(mainText.split('\n').pop()).toBe('Megjegyzés: tele volt')
+
+    // 2) a túlméretes képek külön üzenetben (a mentett és a sorban álló is), saját szöveggel
+    await act(async () => { res = await ref.current!.shareDiff('oversize', ['f2', 'f3']) })
+    expect(res).toBe('shared')
+    const [blobs1, text1] = sharePhotos.mock.calls[0] as [Blob[], string]
+    expect(blobs1).toEqual([big1, big2])
+    expect(text1).toBe('3/12. box – AB1234 · Teszt box – Teszt Elek\nTúlméretes, nem fér be: 2 db – 2 kép')
+    expect(sentDiffIds('stop-9')).toEqual(['f2', 'f3'])
+    // ami kiment, annak a gombja eltűnik; a következő fajta marad
+    expect(diffButtons()).toEqual(['Ne helyezd be: 1 kép küldése'])
+
+    // 3) a „ne helyezd be” kép a saját üzenetében
+    await act(async () => { await ref.current!.shareDiff('do_not_place', ['f1']) })
+    const [blobs2, text2] = sharePhotos.mock.calls[1] as [Blob[], string]
+    expect(blobs2).toEqual([nhb])
+    expect(text2).toBe('3/12. box – AB1234 · Teszt box – Teszt Elek\nNe helyezd be: 1 db – 1 kép')
+    expect(diffButtons()).toEqual([])
   })
 })
