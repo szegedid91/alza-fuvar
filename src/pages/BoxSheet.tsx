@@ -649,10 +649,10 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
             <span className="small" style={{ fontWeight: 700 }}><Icon name="alert-triangle" size={14} /> Eltérések</span>
             {!extrasUsed && <button type="button" className="link-btn tiny" style={{ padding: 0 }} onClick={() => setMore(false)}>bezárás</button>}
           </div>
-          <div className="grid-2">
+          <div className="diff-grid">
             {extraFields.map((f) => (
               // a számláló alatt fotó is csatolható: pl. egy kép több csomagról, ami mind túlméretes volt
-              <div key={f.key} className="stack" style={{ gap: 4 }}>
+              <div key={f.key} className="diff-cell">
                 <NumField label={f.label} value={stop[f.key]} resetKey={resetKey} onCommit={(v) => onPatch({ [f.key]: v })} />
                 <FieldPhotos stopId={stop.id} field={f.key} label={f.short} photos={fieldPhotos?.[f.key] ?? []} />
               </div>
@@ -766,9 +766,9 @@ function StopRow({ stop, index, isLast, focus = false, box, courierName, onPatch
         <>
           {/* Fotó a box kijelzőjéről LEGFELÜL — egyből elérhető, nem kell a számok alá görgetni */}
           <StopPhotos stop={stop} boxLabel={`${stop.box_code ? stop.box_code + ' · ' : ''}${stop.box_name ?? box?.name ?? ''}`} boxAddress={box?.address ?? null} courierName={courierName} onPatch={onPatch} items={items ?? []} seqLabel={seqLabel} />
-          <div className="grid-2">
+          <div className="diff-grid">
             {STOP_FIELDS.map((f) => (
-              <div key={f.key} className="stack" style={{ gap: 4 }}>
+              <div key={f.key} className="diff-cell">
                 <NumField label={f.label} value={stop[f.key]} resetKey={resetKey} onCommit={(v) => onPatch({ [f.key]: v })} highlight={f.key === 'placed'} autoFocus={f.key === 'placed' && (focus || isLast) && stop.placed === 0} />
                 {/* az eltérés-számlálók alatt fotó is csatolható (a behelyezett darabszámhoz a kijelzőfotó tartozik) */}
                 {f.key !== 'placed' && <FieldPhotos stopId={stop.id} field={f.key} label={f.short} photos={fieldPhotos?.[f.key] ?? []} />}

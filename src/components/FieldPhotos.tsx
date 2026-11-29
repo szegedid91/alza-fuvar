@@ -52,26 +52,27 @@ export default function FieldPhotos({ stopId, field, label, photos }: { stopId: 
   const count = saved.length + pending.length
 
   return (
-    <div className="stack" style={{ gap: 4 }}>
+    <div className="diff-photos">
+      {/* a gomb mindig felül: így a két oszlop gombjai egy vonalban maradnak, a képek alatta sorakoznak */}
+      <button type="button" className="btn ghost sm" aria-label={`Fotó: ${label}`} onClick={() => setCam(true)}>
+        <Icon name="camera" size={14} />{count > 0 ? 'Még egy' : 'Fotó'}
+      </button>
       {count > 0 && (
-        <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div className="diff-thumbs">
           {saved.map((p) => (
-            <div key={p.id} style={{ width: 56 }}>
+            <div key={p.id} style={{ minWidth: 0 }}>
               <PhotoThumb path={p.storage_path} alt={`${label} fotó`} />
-              <ConfirmButton className="link-btn tiny" style={{ padding: 0, width: '100%' }} confirmLabel="biztos?" onConfirm={() => remove.mutate(p.id)}>törlés</ConfirmButton>
+              <ConfirmButton className="link-btn tiny" confirmLabel="biztos?" onConfirm={() => remove.mutate(p.id)}>törlés</ConfirmButton>
             </div>
           ))}
           {pending.map((l) => (
-            <div key={l.id} style={{ width: 56 }}>
+            <div key={l.id} style={{ minWidth: 0 }}>
               <img src={l.url} alt={`${label} fotó`} className="thumb" />
               <span className="tiny muted" style={{ display: 'block', textAlign: 'center' }}>{l.queued ? 'sorban áll' : 'mentés…'}</span>
             </div>
           ))}
         </div>
       )}
-      <button type="button" className="btn ghost sm" aria-label={`Fotó: ${label}`} onClick={() => setCam(true)}>
-        <Icon name="camera" size={14} />{count > 0 ? 'még egy fotó' : 'Fotó'}
-      </button>
       {cam && (
         <CameraCapture title={`${label} — fotó`} onCancel={() => setCam(false)}
           onCapture={(blob, url) => { const id = crypto.randomUUID(); setLocal((p) => [...p, { id, url }]); setCam(false); add.mutate({ id, blob }) }} />

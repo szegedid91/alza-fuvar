@@ -632,6 +632,21 @@ input[type='date'].input {
 @media print { .alarm-overlay { display: none !important; } }
 
 /* ---------- „Melyik járatot viszed?” — nagy gomb járatonként ---------- */
+/* Box-lap eltérés-számlálói: a két oszlopban a címke, a szám-mező és a „Fotó” gomb egy vonalban áll akkor is,
+   ha az egyik címke két soros, a másik egy — és akkor is, ha csak az egyik alatt vannak képek.
+   (subgrid: a cella három sora a rács közös soraihoz igazodik; ahol a böngésző nem ismeri, sima egymás alatti elrendezés) */
+.diff-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; row-gap: 14px; }
+.diff-cell { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+@supports (grid-template-rows: subgrid) {
+  .diff-cell { display: grid; grid-template-rows: subgrid; grid-row: span 3; row-gap: 6px; }
+  .diff-cell > .field { display: contents; }
+  .diff-cell > .field > label { align-self: end; }
+}
+.diff-photos { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.diff-photos > .btn { width: 100%; white-space: nowrap; }
+.diff-thumbs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.diff-thumbs > div { min-width: 0; overflow: hidden; }
+.diff-thumbs .link-btn { display: block; width: 100%; padding: 2px 0; min-height: 0; text-align: center; }
 .route-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 .route-pick-btn { flex-direction: column; gap: 2px; min-height: 76px; padding: 8px 4px; width: 100%; }
 .route-pick-code { font-size: 26px; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }
