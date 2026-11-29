@@ -5,12 +5,19 @@ import { bumpFieldShots, fieldBlob, type DiffGroup } from './stopFieldPhotos'
 // Az appból megosztva a WhatsApp a szöveget csak EGY képhez köti — ezért egy fajta = egy kép + a szöveg: így a fotók
 // és a szöveg egy buborék, nem tud szétszakadni, és más üzenete sem ékelődhet közé. A szöveg valódi WhatsApp-szöveg
 // (nem a képre írt felirat), ezért semmi nem takarja ki. Az appban tárolt eredeti képek változatlanok.
+//
+// Hány fotónál mi megy:
+//   1 fotó      — a kép, ahogy van
+//   2–3 fotó    — egy összefűzött kép (egy buborék a szöveggel, a fotók még elég nagyok)
+//   4 vagy több — a fotók KÜLÖN mennek: a WhatsApp albumba rakja őket, mindegyik teljes méretben megnyitható
+//                 (összefűzve már túl kicsik lennének); a szöveg ilyenkor az utolsó kép alá kerül
 
-export const SHEET_MAX = 4 // ennyi fotó kerül legfeljebb egy képre (ennél többnél olvashatatlanul kicsik lennének)
+export const SHEET_MAX = 3 // ennyi fotó kerül legfeljebb egy összefűzött képre
+export const ALBUM_FROM = SHEET_MAX + 1 // ennyi fotótól a képek külön mennek (albumban), nem összefűzve
 const TARGET = 1920 // a kész kép hosszabb oldala
 const GAP = 0.012 // a fotók közti rés a szélességhez képest
 
-// egy fajta fotói négyesével: [a,b,c,d,e] → [[a,b,c,d],[e]]
+// a fotók csoportokra bontása: [a,b,c,d,e] → [[a,b,c],[d,e]]
 export function chunk<T>(list: T[], size = SHEET_MAX): T[][] {
   const out: T[][] = []
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
@@ -93,6 +100,7 @@ const keyOf = (stopId: string, field: string, ids: string[]) => [stopId, field, 
 // Amelyik fajtának még nem töltődött le minden fotója, az a következő körben kerül sorra.
 export function prepareDiffSheets(stopId: string, groups: DiffGroup[]): void {
   for (const g of groups) {
+    if (g.ids.length >= ALBUM_FROM) continue // albumban mennek, nincs mit összefűzni
     for (const ids of chunk(g.ids)) {
       const key = keyOf(stopId, g.field, ids)
       if (sheets.has(key)) continue
@@ -113,8 +121,14 @@ export function prepareDiffSheets(stopId: string, groups: DiffGroup[]): void {
 
 // Egy fajta küldhető-e már, és mivel:
 //   ready  — minden fotója letöltődött és az összefűzés befejeződött (sikerrel vagy anélkül)
-//   blobs  — a kész összefűzött kép(ek); null, ha valamelyik nem készült el (ilyenkor a fotók külön mennek)
+//   blobs  — amit küldeni kell: az összefűzött kép, vagy (4+ fotónál) a fotók külön; null, ha még nincs meg minden
 export function sheetState(stopId: string, group: DiffGroup): { ready: boolean; blobs: Blob[] | null } {
+  // négy vagy több fotó: külön mennek, albumban — akkor küldhető, ha mind letöltődött
+  if (group.ids.length >= ALBUM_FROM) {
+    const raw = group.ids.map((id) => fieldBlob(id))
+    const ready = raw.every((b) => !!b)
+    return { ready, blobs: ready ? (raw as Blob[]) : null }
+  }
   const out: Blob[] = []
   let ready = true
   let allOk = true

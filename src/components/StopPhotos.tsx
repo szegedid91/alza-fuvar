@@ -216,14 +216,15 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
       else if (res === 'cancelled') toast.info('A megosztás megszakadt — újra megpróbálhatod.')
     },
   })
-  // 3) EGY eltérés-fajta külön üzenetben, ahogy a futárok kézzel is küldik: egy kép (a fajta fotói összefűzve) és alatta
-  // a szöveg — „Box neve (kód) – Érvénytelen kód: 2 db”. Egy kép + szöveg egy buborék: nem tud szétszakadni.
+  // 3) EGY eltérés-fajta külön üzenetben, ahogy a futárok kézzel is küldik: a fajta fotói és alatta a szöveg —
+  // „Box neve (kód) – Érvénytelen kód: 2 db”. 1–3 fotó egy képként megy (egy buborék a szöveggel), 4 vagy több
+  // külön képként: a WhatsApp albumba rakja őket, a szöveg az utolsó alá kerül.
   const shareDiff = useMutation({
     mutationFn: async (g: DiffGroup): Promise<ShareResult> => {
       const text = diffCaption({ boxName, boxCode: stop.box_code, field: g.field, counter: Number((stop as unknown as Record<string, unknown>)[g.field] ?? 0) })
       // ha a készülék nem tud képet átadni: a szöveg megy, a fotókat nem kínáljuk újra
       if (!shareOk) { openWhatsApp(text); markDiffSent(stop.id, g.ids); return 'shared' }
-      // az összefűzött kép, ha elkészült; különben a fajta már letöltött fotói külön
+      // ami elkészült: az összefűzött kép, vagy (4+ fotónál) a fotók külön; ha nincs meg minden, a már letöltött fotók
       const sheet = sheetState(stop.id, g).blobs
       const have = g.ids.map((id) => ({ id, blob: fieldBlob(id) })).filter((x): x is { id: string; blob: Blob } => !!x.blob)
       const blobs = sheet ?? have.map((x) => x.blob)

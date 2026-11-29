@@ -3,8 +3,8 @@ import { chunk, makeDiffSheet, planSheet, prepareDiffSheets, sheetState } from '
 import { forgetFieldBlob, rememberFieldBlob } from './stopFieldPhotos'
 
 describe('összefűzött eltérés-kép', () => {
-  it('egy képre legfeljebb négy fotó kerül', () => {
-    expect(chunk(['a', 'b', 'c', 'd', 'e'])).toEqual([['a', 'b', 'c', 'd'], ['e']])
+  it('egy összefűzött képre legfeljebb három fotó kerül', () => {
+    expect(chunk(['a', 'b', 'c', 'd', 'e'])).toEqual([['a', 'b', 'c'], ['d', 'e']])
     expect(chunk(['a'])).toEqual([['a']])
     expect(chunk([])).toEqual([])
   })
@@ -56,5 +56,18 @@ describe('összefűzött eltérés-kép', () => {
     expect(sheetState('sT', { field: 'oversize', ids: ['x1', 'x2'] })).toEqual({ ready: true, blobs: null })
     expect(await makeDiffSheet([a, b])).toBeNull()
     forgetFieldBlob('x1'); forgetFieldBlob('x2')
+  })
+  it('négy vagy több fotó nem fűződik össze: külön mennek (albumban), a készítés sorrendjében, ha mind megvan', () => {
+    const blobs = ['a', 'b', 'c', 'd'].map((t) => new Blob([t], { type: 'image/jpeg' }))
+    const g = { field: 'invalid_code', ids: ['y1', 'y2', 'y3', 'y4'] }
+    blobs.slice(0, 3).forEach((b, i) => rememberFieldBlob(`y${i + 1}`, 'sA4', 'invalid_code', b))
+    prepareDiffSheets('sA4', [g])
+    // a negyedik még nem töltődött le: vár, nehogy kimaradjon kép
+    expect(sheetState('sA4', g)).toEqual({ ready: false, blobs: null })
+    rememberFieldBlob('y4', 'sA4', 'invalid_code', blobs[3])
+    expect(sheetState('sA4', g)).toEqual({ ready: true, blobs })
+    // három fotónál viszont összefűzés van (itt még nem készült el)
+    expect(sheetState('sA4', { field: 'invalid_code', ids: ['y1', 'y2', 'y3'] }).ready).toBe(false)
+    for (const id of g.ids) forgetFieldBlob(id)
   })
 })
