@@ -21,7 +21,7 @@ import { errMsg } from '../lib/errors'
 import { recordStatusEvent, useTodayStatusEvents } from '../lib/statusEvents'
 import { useMyRoutesToday } from '../hooks/useMyRoutesToday'
 import { roundStates } from '../lib/rounds'
-import { statusText, openWhatsApp } from '../lib/groupMessage'
+import { statusText, shareToGroup } from '../lib/groupMessage'
 import { submitNow } from '../lib/outbox'
 import { useQueued } from '../hooks/useOutbox'
 import { isStopFilled, mergeQueuedRuns, mergeQueuedStops, type RunRow } from '../lib/queuedMerge'
@@ -198,9 +198,9 @@ export default function RouteCard({ active = true }: { active?: boolean }) {
           // LOG-06: a „Járat kész” jelzés (done esemény) csak SIKERES mentés után rögzül
           setIndex.mutate({ routeId: sh.route_id, round: sh.round, carId: sh.car_id, index, stopId: stops[index]?.id ?? null, boxId: stops[index]?.box_id ?? null, done, afterSaved })
         }
-        // Az utolsó boxnál a „Járat kész”: ugyanaz, mint a jelzés-kártya gombja — a WhatsApp a kész
+        // Az utolsó boxnál a „Járat kész”: ugyanaz, mint a jelzés-kártya gombja — a megosztás a kész
         // szöveggel nyílik (a koppintáson belül), a jelzés rögzül (idő, GPS)
-        // A WhatsApp a koppintáson belül nyílik (különben a böngésző blokkolja); a jelzés rögzítése
+        // A megosztás a koppintáson belül nyílik (különben a böngésző blokkolja); a jelzés rögzítése
         // a leadás sikeres mentése után történik (LOG-06) — ha a mentés elhasal, nincs „kész” esemény.
         // pre: a jelzés a Box-lapon már elment (WhatsApp megnyitva, raktár-navigáció kérve) — itt csak a rögzítés, azzal az idővel
         const onRouteDone = (pre?: Date) => {
@@ -211,7 +211,7 @@ export default function RouteCard({ active = true }: { active?: boolean }) {
             const text = statusText('done', at, name, codeOf(sh.route_id))
             // visszaváltáskor: „Navigáció indítása” a raktárba (egy koppintásból csak egy app nyílhat)
             requestNavPrompt({ lat: depot.lat, lng: depot.lng, title: depot.name, address: depot.address })
-            openWhatsApp(text) // ugyanazon a lapon: visszaváltáskor az app van elöl, nem egy üres fül
+            void shareToGroup([], text) // a megosztás-menün át: a WhatsAppban elküldve a telefon magától visszalép az appba
           }
           return () => {
             void recordStatusEvent({ workspaceId: currentWorkspaceId, userId: profile.id, carId: sh.car_id, kind: 'done', at, geofence: currentWorkspace })

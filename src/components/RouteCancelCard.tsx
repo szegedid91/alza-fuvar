@@ -5,7 +5,7 @@ import { useWorkspace } from '../context/WorkspaceContext'
 import { useRoutes } from '../hooks/useRoutes'
 import { useMembers } from '../hooks/useMembers'
 import { sendPush } from '../lib/push'
-import { openWhatsApp } from '../lib/groupMessage'
+import { shareToGroup } from '../lib/groupMessage'
 import { todayISO, formatDate } from '../lib/labels'
 import { toast } from '../lib/toast'
 import { errMsg } from '../lib/errors'
@@ -82,7 +82,7 @@ export default function RouteCancelCard() {
         <button type="button" className="btn ghost sm" style={{ flex: 1 }} onClick={() => setOpen(false)}>Mégse</button>
         <button type="button" className="btn sm" style={{ flex: 2 }} disabled={targets.length === 0 || send.isPending} onClick={() => {
           // a WhatsApp a koppintáson belül nyílik (a push megvárása után a telefon rákérdezne)
-          openWhatsApp((text.trim() || defaultText).slice(0, 400))
+          void shareToGroup([], (text.trim() || defaultText).slice(0, 400))
           send.mutate()
         }}><Icon name="send" size={14} />Push küldése{targets.length ? ` (${targets.length})` : ''}</button>
       </div>

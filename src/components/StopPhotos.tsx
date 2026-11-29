@@ -7,7 +7,7 @@ import { cleanUnmapped, unmappedKey } from '../lib/boxUnmapped'
 import { signedUrl } from '../lib/photos'
 import { submitNow } from '../lib/outbox'
 import { itemLines, type StopItemLike } from '../lib/boxItems'
-import { sharePhotos, canShareFiles, openWhatsApp } from '../lib/groupMessage'
+import { sharePhotos, canShareFiles, openWhatsApp, shareToGroup } from '../lib/groupMessage'
 import { STOP_FIELDS, stopMessageLines, type BoxStop, type StopNumKey } from '../lib/boxSheet'
 import { toast } from '../lib/toast'
 import { MAX_STOP_PHOTOS, aiPhotoPaths, photoLabel } from '../lib/stopPhotos'
@@ -202,9 +202,9 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
       const text = lines.join('\n')
       const blobs = [...taken.map((p) => p.blob), ...savedPaths.filter((sp) => !taken.some((p) => p.path === sp)).map((sp) => savedBlobs[sp]).filter((b): b is Blob => !!b)]
       // ha a készülék nem tud képet átadni: a kész szöveg megy a WhatsAppba, az eltérés-fotókat pedig nem kínáljuk utána
-      if (!shareOk) { openWhatsApp(text); markDiffSent(stop.id, pendingDiffIds); return 'shared' as ShareResult }
-      // kijelzőfotó nélkül: csak a szöveg
-      if (blobs.length === 0) { openWhatsApp(text); return 'shared' as ShareResult }
+      if (!shareOk) { markDiffSent(stop.id, pendingDiffIds); return (await shareToGroup([], text)) === 'cancelled' ? 'cancelled' : ('shared' as ShareResult) }
+      // kijelzőfotó nélkül: csak a szöveg (a megosztás-menün át — küldés után a telefon visszalép az appba)
+      if (blobs.length === 0) return (await shareToGroup([], text)) === 'cancelled' ? 'cancelled' : ('shared' as ShareResult)
       const res = await sharePhotos(blobs, text, `box-${stop.box_code ?? 'foto'}`)
       if (res === 'unsupported') { openWhatsApp(text); return 'shared' as ShareResult }
       // a „küldve” jelölés nem tarthatja fel a futárt (térerő nélkül később úgyis látszik a fotó)
@@ -223,7 +223,7 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
     mutationFn: async (g: DiffGroup): Promise<ShareResult> => {
       const text = diffCaption({ boxName, boxCode: stop.box_code, field: g.field, counter: Number((stop as unknown as Record<string, unknown>)[g.field] ?? 0) })
       // ha a készülék nem tud képet átadni: a szöveg megy, a fotókat nem kínáljuk újra
-      if (!shareOk) { openWhatsApp(text); markDiffSent(stop.id, g.ids); return 'shared' }
+      if (!shareOk) { markDiffSent(stop.id, g.ids); return (await shareToGroup([], text)) === 'cancelled' ? 'cancelled' : 'shared' }
       // ami elkészült: az összefűzött kép, vagy (4+ fotónál) a fotók külön; ha nincs meg minden, a már letöltött fotók
       const sheet = sheetState(stop.id, g).blobs
       const have = g.ids.map((id) => ({ id, blob: fieldBlob(id) })).filter((x): x is { id: string; blob: Blob } => !!x.blob)

@@ -5,7 +5,7 @@ import { useWorkspace } from '../context/WorkspaceContext'
 import { useAuth } from '../context/AuthContext'
 import { submitNow } from '../lib/outbox'
 import { ISSUE_KINDS, issueKindLabel, issueMessage, issueStats, type IssueKind } from '../lib/boxItems'
-import { openWhatsApp } from '../lib/groupMessage'
+import { shareToGroup } from '../lib/groupMessage'
 import { resolveNames } from '../lib/names'
 import { formatDateTime } from '../lib/labels'
 import { toast } from '../lib/toast'
@@ -85,9 +85,9 @@ export function BoxIssueButton({ box, stopId = null, courierName, onReported }: 
         <button type="button" className="btn ghost sm" style={{ flex: 1 }} onClick={reset}>Mégse</button>
         <button type="button" className="btn sm" style={{ flex: 2 }} disabled={!kind || send.isPending || (!!sel?.urgent && shots.length === 0)} onClick={() => {
           if (!kind) return
-          // A WhatsApp a koppintáson BELÜL nyílik (nem a mentés és a fotó-feltöltés után): így nem kérdez rá
-          // a telefon, és nem nyílik új lap. A bejelentés közben a háttérben mentődik.
-          openWhatsApp(issueMessage({ kind, boxLabel, at: new Date(), name: courierName, note }))
+          // A megosztás a koppintáson BELÜL nyílik (nem a mentés és a fotó-feltöltés után) — a WhatsAppban elküldve
+          // a telefon magától visszalép az appba. A bejelentés közben a háttérben mentődik.
+          void shareToGroup([], issueMessage({ kind, boxLabel, at: new Date(), name: courierName, note }))
           send.mutate()
         }}><Icon name="send" size={14} />Bejelentés és küldés a csoportba</button>
       </div>

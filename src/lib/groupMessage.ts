@@ -88,7 +88,7 @@ export async function sharePhotos(blobs: Blob[], text: string, baseName: string)
 // (közvetlen megnyitásnál a futárnak kell visszaváltania), és képet is csak így lehet átadni.
 // MINDIG a koppintáson belül kell hívni. Ha a készülék nem tud megosztani, a WhatsApp közvetlenül nyílik a szöveggel.
 // Visszaadja, hogyan ment: 'shared' (megosztás-menü), 'cancelled' (a futár bezárta), 'direct' (közvetlen megnyitás).
-export async function shareToGroup(blobs: Blob[], text: string, baseName: string, deps: { nav?: Pick<Navigator, 'share' | 'canShare'>; direct?: (text: string) => void; photos?: typeof sharePhotos } = {}): Promise<'shared' | 'cancelled' | 'direct'> {
+export async function shareToGroup(blobs: Blob[], text: string, baseName = 'jelzes', deps: { nav?: Pick<Navigator, 'share' | 'canShare'>; direct?: (text: string) => void; photos?: typeof sharePhotos; phone?: boolean } = {}): Promise<'shared' | 'cancelled' | 'direct'> {
   const direct = deps.direct ?? openWhatsApp
   if (blobs.length > 0) {
     const res = await (deps.photos ?? sharePhotos)(blobs, text, baseName)
@@ -99,7 +99,8 @@ export async function shareToGroup(blobs: Blob[], text: string, baseName: string
   // csak szöveg
   if (import.meta.env.DEV && TEST_MODE && !deps.nav) { testLog('whatsapp', 'Ez menne a WhatsApp-csoportba', text); return 'shared' }
   const nav = deps.nav ?? (typeof navigator !== 'undefined' ? navigator : undefined)
-  if (nav && typeof nav.share === 'function') {
+  // a megosztás-menü csak telefonon: gépen abban nincs WhatsApp, ott a közvetlen megnyitás (app vagy web) a jó
+  if ((deps.phone ?? isPhone()) && nav && typeof nav.share === 'function') {
     try { await nav.share({ text }); return 'shared' } catch (e) {
       if (e instanceof Error && e.name === 'AbortError') return 'cancelled'
     }
