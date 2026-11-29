@@ -52,15 +52,16 @@ export function makeGroupCard(title: string, count: number, boxCode?: string | n
     ctx.font = font(px)
     const lh = Math.round(px * 1.12)
     const blockH = lines.length * lh
-    const top = SIZE * 0.42 - blockH / 2
+    const top = SIZE * 0.5 - blockH / 2
     lines.forEach((l, i) => ctx.fillText(l, SIZE / 2, top + lh * i + lh / 2))
 
     // alatta: hány kép tartozik hozzá
     ctx.font = font(72, 700)
     ctx.fillText(count === 1 ? 'a következő kép' : `a következő ${count} kép`, SIZE / 2, top + blockH + 90)
+    // a box kódja FELÜL: a csevegő az album csempéinek jobb alsó sarkára írja az időt, alul kitakarná
     if (boxCode) {
       ctx.font = font(64, 800)
-      ctx.fillText(boxCode, SIZE / 2, SIZE - 130)
+      ctx.fillText(boxCode, SIZE / 2, 130)
     }
 
     const [head, b64] = canvas.toDataURL('image/jpeg', 0.9).split(',')
