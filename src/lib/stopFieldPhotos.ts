@@ -1,5 +1,4 @@
 import { STOP_FIELDS, type StopNumKey } from './boxSheet'
-import { stampPhoto } from './photoStamp'
 
 // Box-lap: az eltérés-számlálók (túlméretes, érvénytelen kód, NF…) mellé csatolt fotók.
 // Nem csomagonkénti tétel — egy képen több csomag is lehet, ami mind ugyanaz az eltérés.
@@ -39,16 +38,9 @@ const MAX_REMEMBERED = 60
 const blobs = new Map<string, { stopId: string; field: string; blob: Blob }>()
 // az eltérés-fajta teljes neve, ahogy a csoportüzenetben is szerepel („Érvénytelen kód”, „Ne helyezd be”…)
 export const fieldMsg = (field: string): string => STOP_FIELDS.find((f) => f.key === field)?.msg ?? field
-// A megosztott példány FELIRATOT kap a kép fölé (a fajta neve + a box kódja): a csoportban egy megosztásban több kép megy
-// egyetlen szöveggel, így magáról a képről látszik, melyik eltéréshez tartozik. A felirat a háttérben készül el —
-// ha a küldésig nincs kész (vagy a böngésző nem tudja), a felirat nélküli kép megy.
-export function rememberFieldBlob(id: string, stopId: string, field: string, blob: Blob, boxCode?: string | null): void {
+export function rememberFieldBlob(id: string, stopId: string, field: string, blob: Blob): void {
   blobs.delete(id); blobs.set(id, { stopId, field, blob })
   while (blobs.size > MAX_REMEMBERED) { const oldest = blobs.keys().next().value; if (oldest === undefined) break; blobs.delete(oldest) }
-  void stampPhoto(blob, fieldMsg(field), boxCode ?? null).then((stamped) => {
-    const cur = blobs.get(id)
-    if (stamped && cur && cur.blob === blob) blobs.set(id, { ...cur, blob: stamped })
-  })
 }
 export const forgetFieldBlob = (id: string): void => { blobs.delete(id) }
 export const fieldBlob = (id: string): Blob | null => blobs.get(id)?.blob ?? null
@@ -74,4 +66,20 @@ export function fieldPhotoLine(list: { field: string }[]): string | null {
   const counts = new Map<string, number>()
   for (const p of list) counts.set(p.field, (counts.get(p.field) ?? 0) + 1)
   return `Eltérés-fotók: ${[...counts.entries()].map(([f, n]) => `${fieldMsg(f)} ${n} db`).join(' · ')}`
+}
+
+// A megosztás képsora: fajtánként egy elválasztó kártya, utána annak a fajtának a képei. A kártyát a hívó adja
+// (böngészőben rajzolt kép); ahol nem készíthető, a képek kártya nélkül, de ugyanebben a sorrendben mennek.
+export function withGroupCards<T extends { field: string; blob: Blob }>(shots: T[], makeCard: (field: string, count: number) => Blob | null): Blob[] {
+  const out: Blob[] = []
+  let i = 0
+  while (i < shots.length) {
+    let j = i
+    while (j < shots.length && shots[j].field === shots[i].field) j++
+    const card = makeCard(shots[i].field, j - i)
+    if (card) out.push(card)
+    for (let k = i; k < j; k++) out.push(shots[k].blob)
+    i = j
+  }
+  return out
 }

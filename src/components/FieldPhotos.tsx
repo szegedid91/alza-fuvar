@@ -14,11 +14,7 @@ import Icon from './Icon'
 
 // Fotó egy eltérés-számláló mellé a Box-lapon (pl. egy kép több túlméretes csomagról).
 // A kép az elkészültekor azonnal mentődik — a helyi soron át, gyenge netnél sorba áll és később felmegy.
-export default function FieldPhotos({ stopId, field, label, photos, boxCode = null }: {
-  stopId: string; field: string; label: string; photos: FieldPhoto[]
-  // a box kódja a csoportba menő kép feliratához
-  boxCode?: string | null
-}) {
+export default function FieldPhotos({ stopId, field, label, photos }: { stopId: string; field: string; label: string; photos: FieldPhoto[] }) {
   const { currentWorkspaceId } = useWorkspace()
   const { profile } = useAuth()
   const qc = useQueryClient()
@@ -79,7 +75,7 @@ export default function FieldPhotos({ stopId, field, label, photos, boxCode = nu
       )}
       {cam && (
         <CameraCapture title={`${label} — fotó`} onCancel={() => setCam(false)}
-          onCapture={(blob, url) => { const id = crypto.randomUUID(); rememberFieldBlob(id, stopId, field, blob, boxCode); setLocal((p) => [...p, { id, url }]); setCam(false); add.mutate({ id, blob }) }} />
+          onCapture={(blob, url) => { const id = crypto.randomUUID(); rememberFieldBlob(id, stopId, field, blob); setLocal((p) => [...p, { id, url }]); setCam(false); add.mutate({ id, blob }) }} />
       )}
     </div>
   )

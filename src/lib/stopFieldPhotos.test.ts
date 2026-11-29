@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countFieldPhotos, fieldBlob, fieldPhotoLine, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, rememberFieldBlob } from './stopFieldPhotos'
+import { countFieldPhotos, fieldBlob, fieldPhotoLine, fieldPhotoList, fieldShareOrder, fieldShort, forgetFieldBlob, groupFieldPhotos, localFieldShots, rememberFieldBlob, withGroupCards } from './stopFieldPhotos'
 
 const row = (id: string, stop: string, field: string, path: string | null = `p/${id}.jpg`) => ({ id, stop_id: stop, field, storage_path: path })
 
@@ -48,14 +48,26 @@ describe('eltérés-fotók küldése a csoportba', () => {
   })
 })
 
-describe('felirat a megosztott képen', () => {
-  it('ahol a böngésző nem tud képet rajzolni, a felirat elmarad, és az eredeti kép megy', async () => {
-    const { stampPhoto } = await import('./photoStamp')
-    const b = new Blob(['x'], { type: 'image/jpeg' })
-    expect(await stampPhoto(b, 'Érvénytelen kód', 'AB1234')).toBeNull()
-    rememberFieldBlob('k9', 'sZ', 'invalid_code', b, 'AB1234')
-    await new Promise((r) => setTimeout(r, 5))
-    expect(fieldBlob('k9')).toBe(b)
-    forgetFieldBlob('k9')
+describe('elválasztó kártyák a csoportba menő képek között', () => {
+  const blob = (t: string) => new Blob([t], { type: 'image/jpeg' })
+  it('fajtánként egy kártya, utána a fajta képei; a kártya megkapja, hány kép következik', () => {
+    const a = blob('a'); const b = blob('b'); const c = blob('c')
+    const cards: Record<string, Blob> = {}
+    const seen: string[] = []
+    const out = withGroupCards([{ field: 'oversize', blob: a }, { field: 'oversize', blob: b }, { field: 'do_not_place', blob: c }], (field, count) => {
+      seen.push(`${field}:${count}`)
+      return (cards[field] = blob(`kártya ${field}`))
+    })
+    expect(seen).toEqual(['oversize:2', 'do_not_place:1'])
+    expect(out).toEqual([cards.oversize, a, b, cards.do_not_place, c])
+  })
+  it('ha kártya nem készíthető, a képek ugyanabban a sorrendben mennek, kártya nélkül', () => {
+    const a = blob('a'); const b = blob('b')
+    expect(withGroupCards([{ field: 'nf', blob: a }, { field: 'cancelled', blob: b }], () => null)).toEqual([a, b])
+    expect(withGroupCards([], () => blob('x'))).toEqual([])
+  })
+  it('rajzolni nem tudó környezetben a kártya-készítő nullát ad', async () => {
+    const { makeGroupCard } = await import('./groupCard')
+    expect(makeGroupCard('Érvénytelen kód', 2, 'AB1234')).toBeNull()
   })
 })

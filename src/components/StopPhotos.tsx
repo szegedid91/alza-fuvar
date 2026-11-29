@@ -11,7 +11,8 @@ import { sharePhotos, canShareFiles, openWhatsApp } from '../lib/groupMessage'
 import { STOP_FIELDS, stopMessageLines, type BoxStop, type StopNumKey } from '../lib/boxSheet'
 import { toast } from '../lib/toast'
 import { MAX_STOP_PHOTOS, aiPhotoPaths, photoLabel } from '../lib/stopPhotos'
-import { fieldBlob, fieldPhotoLine, fieldShareOrder, hasFieldBlob, localFieldShots, rememberFieldBlob, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { fieldBlob, fieldMsg, fieldPhotoLine, fieldShareOrder, hasFieldBlob, localFieldShots, rememberFieldBlob, withGroupCards, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { makeGroupCard } from '../lib/groupCard'
 import PhotoSlot, { type CapturedPhoto } from './PhotoSlot'
 import CameraCapture from './CameraCapture'
 import PhotoThumb from './PhotoThumb'
@@ -98,7 +99,7 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
             const url = await signedUrl(p.storage_path, 600)
             if (!url) continue
             const r = await fetch(url)
-            if (r.ok && !cancelled) rememberFieldBlob(p.id, stop.id, field, await r.blob(), stop.box_code)
+            if (r.ok && !cancelled) rememberFieldBlob(p.id, stop.id, field, await r.blob())
           } catch { /* egy hiányzó kép ne akassza meg a többit */ }
         }
       }
@@ -177,13 +178,14 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
       // Első sor: box, cím, idő, név — alatta soronként a számok, végül a megjegyzés
       const head = [seqLabel ? `${seqLabel}. box` : null, boxLabel, boxAddress, new Date().toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' }), courierName].filter((x): x is string => !!x).join(' – ')
       const lines = [head, ...stopMessageLines(stop), ...itemLines(items)]
-      // az eltérés-fotók a kijelzőfotók után, fajtánként csoportosítva; a szöveg egy sora megmondja, melyikből hány van
+      // az eltérés-fotók a kijelzőfotók után, fajtánként csoportosítva: minden fajta elé egy nagy betűs elválasztó kártya kerül
+      // („ÉRVÉNYTELEN KÓD — a következő 2 kép”), és a szöveg egy sora is megmondja, melyikből hány van
       const diffShots = fieldShareOrder(fieldPhotos, localFieldShots(stop.id)).map((p) => ({ ...p, blob: fieldBlob(p.id) })).filter((p): p is { id: string; field: string; blob: Blob } => !!p.blob)
       const diffLine = fieldPhotoLine(diffShots)
       if (diffLine) lines.push(diffLine)
       if (stop.note) lines.push(`Megjegyzés: ${stop.note}`)
       const text = lines.join('\n')
-      const blobs = [...taken.map((p) => p.blob), ...savedPaths.filter((sp) => !taken.some((p) => p.path === sp)).map((sp) => savedBlobs[sp]).filter((b): b is Blob => !!b), ...diffShots.map((p) => p.blob)]
+      const blobs = [...taken.map((p) => p.blob), ...savedPaths.filter((sp) => !taken.some((p) => p.path === sp)).map((sp) => savedBlobs[sp]).filter((b): b is Blob => !!b), ...withGroupCards(diffShots, (field, count) => makeGroupCard(fieldMsg(field), count, stop.box_code))]
       // fotó nélkül (vagy ha a készülék nem tud képet átadni): a kész szöveg megy a WhatsAppba
       if (blobs.length === 0 || !shareOk) { openWhatsApp(text); return 'shared' as ShareResult }
       const res = await sharePhotos(blobs, text, `box-${stop.box_code ?? 'foto'}`)
