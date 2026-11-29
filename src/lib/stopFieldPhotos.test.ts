@@ -47,3 +47,15 @@ describe('eltérés-fotók küldése a csoportba', () => {
     forgetFieldBlob('k2')
   })
 })
+
+describe('felirat a megosztott képen', () => {
+  it('ahol a böngésző nem tud képet rajzolni, a felirat elmarad, és az eredeti kép megy', async () => {
+    const { stampPhoto } = await import('./photoStamp')
+    const b = new Blob(['x'], { type: 'image/jpeg' })
+    expect(await stampPhoto(b, 'Érvénytelen kód', 'AB1234')).toBeNull()
+    rememberFieldBlob('k9', 'sZ', 'invalid_code', b, 'AB1234')
+    await new Promise((r) => setTimeout(r, 5))
+    expect(fieldBlob('k9')).toBe(b)
+    forgetFieldBlob('k9')
+  })
+})

@@ -98,7 +98,7 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
             const url = await signedUrl(p.storage_path, 600)
             if (!url) continue
             const r = await fetch(url)
-            if (r.ok && !cancelled) rememberFieldBlob(p.id, stop.id, field, await r.blob())
+            if (r.ok && !cancelled) rememberFieldBlob(p.id, stop.id, field, await r.blob(), stop.box_code)
           } catch { /* egy hiányzó kép ne akassza meg a többit */ }
         }
       }

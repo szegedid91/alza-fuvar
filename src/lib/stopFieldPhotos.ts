@@ -1,4 +1,5 @@
 import { STOP_FIELDS, type StopNumKey } from './boxSheet'
+import { stampPhoto } from './photoStamp'
 
 // Box-lap: az eltérés-számlálók (túlméretes, érvénytelen kód, NF…) mellé csatolt fotók.
 // Nem csomagonkénti tétel — egy képen több csomag is lehet, ami mind ugyanaz az eltérés.
@@ -36,9 +37,18 @@ export function fieldPhotoList(byField: Record<string, FieldPhoto[]> | undefined
 // a sorban álló, még fel nem töltött kép pedig máshonnan nem is érhető el). A legrégebbiek kiesnek, hogy ne nőjön a végtelenbe.
 const MAX_REMEMBERED = 60
 const blobs = new Map<string, { stopId: string; field: string; blob: Blob }>()
-export function rememberFieldBlob(id: string, stopId: string, field: string, blob: Blob): void {
+// az eltérés-fajta teljes neve, ahogy a csoportüzenetben is szerepel („Érvénytelen kód”, „Ne helyezd be”…)
+export const fieldMsg = (field: string): string => STOP_FIELDS.find((f) => f.key === field)?.msg ?? field
+// A megosztott példány FELIRATOT kap a kép fölé (a fajta neve + a box kódja): a csoportban egy megosztásban több kép megy
+// egyetlen szöveggel, így magáról a képről látszik, melyik eltéréshez tartozik. A felirat a háttérben készül el —
+// ha a küldésig nincs kész (vagy a böngésző nem tudja), a felirat nélküli kép megy.
+export function rememberFieldBlob(id: string, stopId: string, field: string, blob: Blob, boxCode?: string | null): void {
   blobs.delete(id); blobs.set(id, { stopId, field, blob })
   while (blobs.size > MAX_REMEMBERED) { const oldest = blobs.keys().next().value; if (oldest === undefined) break; blobs.delete(oldest) }
+  void stampPhoto(blob, fieldMsg(field), boxCode ?? null).then((stamped) => {
+    const cur = blobs.get(id)
+    if (stamped && cur && cur.blob === blob) blobs.set(id, { ...cur, blob: stamped })
+  })
 }
 export const forgetFieldBlob = (id: string): void => { blobs.delete(id) }
 export const fieldBlob = (id: string): Blob | null => blobs.get(id)?.blob ?? null
@@ -63,6 +73,5 @@ export function fieldPhotoLine(list: { field: string }[]): string | null {
   if (list.length === 0) return null
   const counts = new Map<string, number>()
   for (const p of list) counts.set(p.field, (counts.get(p.field) ?? 0) + 1)
-  const name = (f: string) => STOP_FIELDS.find((x) => x.key === f)?.msg ?? f
-  return `Eltérés-fotók: ${[...counts.entries()].map(([f, n]) => `${name(f)} ${n} db`).join(' · ')}`
+  return `Eltérés-fotók: ${[...counts.entries()].map(([f, n]) => `${fieldMsg(f)} ${n} db`).join(' · ')}`
 }
