@@ -7,6 +7,7 @@ import { getCrewForDay, countInspectionsToday, traineeScheduled, type CarWithCat
 import type { Tables } from '../lib/database.types'
 import { useWorkDay } from './useWorkDay'
 import { clearWorkDayPin, isAfterCutover, pinnedWorkDay, pinWorkDay } from '../lib/workDay'
+import { inspectionRequiredFor } from '../lib/inspectionRule'
 
 export interface TodayState {
   date: string
@@ -26,6 +27,9 @@ export interface TodayState {
   // A becsekkolás teljessége: van-e MA ellenőrző fotósor az autón (bárkitől).
   // Fotó nélkül csak vezetői továbbengedéssel (checkin.inspection_waived_at) mehet tovább a nap.
   inspectionDone: boolean
+  // Kéri-e a munkaterület a körbefotózást ehhez a becsekkoláshoz (az admin kapcsolja ki-be).
+  // A régi, telefonon tárolt állapotban nincs ilyen mező: az „kell”-nek számít.
+  inspectionRequired?: boolean
 }
 
 // Box-nap-e a mai (a régi, telefonon tárolt állapotban még nincs isBoxDay: ott az autó kategóriája dönt)
@@ -61,7 +65,7 @@ export function useToday() {
       // autóváltás = két becsekkolás) hibát ad és "nincs becsekkolva"-t mutatna.
       // FK-hint kötelező: a check_ins-nek KÉT cars-hivatkozása van
       // (car_id és prev_car_id) — enélkül a PostgREST hibát ad (PGRST201).
-      const [{ data: ci, error: ciErr }, { data: shift, error: shErr }] = await Promise.all([
+      const [{ data: ci, error: ciErr }, { data: shift, error: shErr }, { data: rule }] = await Promise.all([
         supabase
           .from('check_ins')
           .select('*, car:cars!check_ins_car_id_fkey(*, category:car_categories(name, crew_size, box_sheet))')
@@ -81,6 +85,9 @@ export function useToday() {
           .order('round') // LOG-26: kétkörös napon az 1. kör a „tervezett”, ne véletlenszerű
           .limit(1)
           .maybeSingle(),
+        // a körbefotózás kapcsolója: frissen olvassuk (a munkaterület-lista csak induláskor töltődik), hogy az admin
+        // átállítása percen belül a futárhoz érjen; hibánál nem dobunk — olyankor a fotó kötelezőnek számít
+        supabase.from('workspaces').select('require_inspection, inspection_required_from').eq('id', currentWorkspaceId!).maybeSingle(),
       ])
       // Hibát DOBNI kell — elnyelve "nincs becsekkolva"-nak látszana, és a
       // munkatárs duplán csekkolna be / a kapuk tévesen zárnának.
@@ -113,7 +120,8 @@ export function useToday() {
       // lezárt nap (autó lerakva) vagy hiányzó becsekkolás után a váltás szerinti nap él
       if (checkin && !checkin.checked_out_at) pinWorkDay(date, uid)
       else if (pinnedWorkDay() === date) clearWorkDayPin()
-      return { date, checkin, car, crew, assignedRole, inspectionDone: inspCount > 0, traineeOnCar, planned, isBoxDay }
+      const inspectionRequired = inspectionRequiredFor(rule, checkin?.checked_in_at)
+      return { date, checkin, car, crew, assignedRole, inspectionDone: inspCount > 0, inspectionRequired, traineeOnCar, planned, isBoxDay }
     },
   })
 }

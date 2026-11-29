@@ -17,6 +17,7 @@ import { resolveNames } from '../lib/names'
 import { toast } from '../lib/toast'
 import Icon from '../components/Icon'
 import WaiverRequest from '../components/WaiverRequest'
+import { useToday } from '../hooks/useToday'
 import MultiShotCamera from '../components/MultiShotCamera'
 import PhotoThumb from '../components/PhotoThumb'
 import type { Enums, Tables } from '../lib/database.types'
@@ -39,6 +40,7 @@ export default function Inspection() {
 function InspectionInner({ car, date, checkin }: { car: Car; date: string; checkin: Tables<'check_ins'> }) {
   const { profile } = useAuth()
   const { currentWorkspaceId } = useWorkspace()
+  const { data: today } = useToday()
   const qc = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
@@ -204,6 +206,8 @@ function InspectionInner({ car, date, checkin }: { car: Car; date: string; check
 
   const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' })
   const waived = !!checkin.inspection_waived_at
+  // kikapcsolt körbefotózásnál (admin állítja) a fotó önkéntes: nincs mihez vezetői engedélyt kérni
+  const required = today?.inspectionRequired !== false
   const firstMissing = nextMissing(null)
   const previewPhoto = previewView ? photos[previewView] : null
   const afterPreview = previewView ? nextMissing(previewView) : null
@@ -220,7 +224,7 @@ function InspectionInner({ car, date, checkin }: { car: Car; date: string; check
           <div className="small muted">Következő lépés: ellenőrző fotók körbe az autón és a fülkéről.</div>
         </div>
       )}
-      {!doneToday && !waived && (
+      {!doneToday && !waived && required && (
         <div className="card stack" style={{ gap: 8 }}>
           {reasonText && <div className="small muted">{reasonText}.</div>}
           <WaiverRequest checkinId={checkin.id} requestedAt={checkin.inspection_help_requested_at} />

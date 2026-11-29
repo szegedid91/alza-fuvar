@@ -22,6 +22,8 @@ import HelpSessionsCard from '../components/HelpSessionsCard'
 import { STATUS_META, type StatusKind } from '../lib/groupMessage'
 import { errMsg } from '../lib/errors'
 import { operationalDayISO } from '../lib/workDay'
+import { inspectionRequiredFor } from '../lib/inspectionRule'
+import { SwitchRow } from '../components/Switch'
 
 // Túl sokan egy autón (Box = 1 fő): ezt a vezetőnek kell rendeznie — vagy a
 // tévesen becsekkolt embert kijelentkezteti innen, vagy a munkatárs maga vált
@@ -126,6 +128,53 @@ const FLAG_META: Record<string, { icon: IconName; to?: string }> = {
   km: { icon: 'fuel', to: '/riportok' }, geo: { icon: 'map-pin', to: '/tortenet' }, issue: { icon: 'wrench', to: '/hibak' },
   noshow: { icon: 'user', to: '/beosztas-szerkeszto' }, insp: { icon: 'camera', to: '/kepek' }, manual: { icon: 'pencil', to: '/tortenet' },
   help: { icon: 'bell', to: '/kepek' },
+}
+
+// Autó körbefotózása becsekkoláskor: munkaterületenként ki-be kapcsolható (csak admin).
+// Kikapcsolva a futár a QR-beolvasás után egyből dolgozhat: nincs fotó-lépés, nincs zár, és a hiányzó fotó
+// miatti figyelmeztetések sem mennek ki. Visszakapcsoláskor csak az azután becsekkolóktól kér fotót.
+function InspectionToggleCard() {
+  const { profile } = useAuth()
+  const { currentWorkspaceId, currentWorkspace, reload } = useWorkspace()
+  const qc = useQueryClient()
+  const isAdmin = profile?.role === 'admin'
+  // frissen olvassuk: a munkaterület-lista csak induláskor töltődik, egy másik admin közben átállíthatta
+  const { data: fresh, isLoading } = useQuery({
+    queryKey: ['inspection-rule', currentWorkspaceId],
+    enabled: isAdmin && !!currentWorkspaceId,
+    queryFn: async () => {
+      const { data, error } = await supabase.from('workspaces').select('require_inspection').eq('id', currentWorkspaceId!).maybeSingle()
+      if (error) throw error
+      return data?.require_inspection !== false
+    },
+  })
+  const save = useMutation({
+    mutationFn: async (next: boolean) => {
+      const { data, error } = await supabase.from('workspaces').update({ require_inspection: next }).eq('id', currentWorkspaceId!).select('id')
+      if (error) throw error
+      if (!data || data.length === 0) throw new Error('Ezt csak admin állíthatja.')
+    },
+    onSuccess: async (_d, next) => {
+      qc.setQueryData(['inspection-rule', currentWorkspaceId], next)
+      toast.success(next ? 'Bekapcsolva: becsekkolás után kéri az autó körbefotózását.' : 'Kikapcsolva: becsekkolás után nem kér fotót az autóról.')
+      await reload()
+      for (const key of [['dashboard'], ['today'], ['photo-help']]) void qc.invalidateQueries({ queryKey: key })
+    },
+    onError: (e) => toast.error('Nem sikerült átállítani: ' + errMsg(e, 'ismeretlen hiba')),
+  })
+  if (!isAdmin) return null
+  const on = fresh ?? currentWorkspace?.require_inspection !== false
+  return (
+    <div className="card stack">
+      <div className="card-title" style={{ margin: 0 }}><Icon name="camera" />Autó körbefotózása</div>
+      <SwitchRow title="Fotók kérése becsekkoláskor" on={on} disabled={isLoading || save.isPending} onChange={(v) => save.mutate(v)} />
+      <div className="tiny muted">
+        {on
+          ? 'Becsekkolás után 5 fotót kér az autóról (körbe és a fülke). Enélkül a futár nem tud továbbmenni, csak vezetői engedéllyel.'
+          : 'Becsekkolás után nem kér fotót, a futár egyből dolgozhat. A hiányzó fotó miatti figyelmeztetések sem mennek ki. Fotót ettől még bármikor készíthet.'}
+      </div>
+    </div>
+  )
 }
 
 // Telephely (geofence) beállítása — nem tilt, csak jelzi a kívül eső be-/kijelentkezést
@@ -292,6 +341,9 @@ export default function Dashboard() {
         ])
       for (const r of results) if (r.error) throw r.error
       const [{ data: cars }, { data: checkins }, { data: shifts }, { data: fuel }, { data: insp }, { data: issues }, { data: statusEv }] = results
+      // a körbefotózás kapcsolója frissen (a munkaterület-lista csak induláskor töltődik): kikapcsolva nincs „fotó hiányzik”
+      const { data: rule } = await supabase.from('workspaces').select('require_inspection, inspection_required_from').eq('id', ws).maybeSingle()
+      const photoNeeded = (checkedInAt: string) => inspectionRequiredFor(rule, checkedInAt)
 
       const carMap = new Map((cars ?? []).map((c) => [c.id, c]))
       const names = await resolveNames([...(checkins ?? []).map((c) => c.user_id), ...(shifts ?? []).flatMap((sh) => [sh.driver_id, sh.loader_id, sh.trainee_id]), ...(statusEv ?? []).map((a) => a.user_id)])
@@ -310,7 +362,9 @@ export default function Dashboard() {
         const fueled = (fuel ?? []).some((f) => f.car_id === carId)
         const waived = (checkins ?? []).some((c) => c.car_id === carId && c.inspection_waived_at)
         const open = (checkins ?? []).some((c) => c.car_id === carId && !c.checked_out_at)
-        return { carId, car: carMap.get(carId), crew, openIssues, inspected: inspCars.has(carId), fueled, waived, open }
+        // hiányzik-e a fotó: csak a nyitott becsekkolásnál, és csak ha a munkaterület kéri
+        const photoMissing = !inspCars.has(carId) && !waived && (checkins ?? []).some((c) => c.car_id === carId && !c.checked_out_at && photoNeeded(c.checked_in_at))
+        return { carId, car: carMap.get(carId), crew, openIssues, inspected: inspCars.has(carId), fueled, waived, open, photoMissing }
       })
 
       // figyelmeztetések
@@ -348,11 +402,11 @@ export default function Dashboard() {
       }
       // fotó nélküli (nem teljes) becsekkolások — a vezető engedheti tovább
       const pendingPhoto: PendingPhoto[] = (checkins ?? [])
-        .filter((c) => !c.checked_out_at && !inspCars.has(c.car_id) && !c.inspection_waived_at)
+        .filter((c) => !c.checked_out_at && !inspCars.has(c.car_id) && !c.inspection_waived_at && photoNeeded(c.checked_in_at))
         .map((c) => ({ checkinId: c.id, name: names[c.user_id] ?? '?', plate: carMap.get(c.car_id)?.plate ?? '?', checkedInAt: c.checked_in_at, helpAt: c.inspection_help_requested_at }))
         .sort((a, b) => (b.helpAt ? 1 : 0) - (a.helpAt ? 1 : 0) || a.checkedInAt.localeCompare(b.checkedInAt))
       // kötelező ellenőrzés hiányzik — EGY lekérdezéssel az összes autóra (nem autónként)
-      const carsToCheck = [...checkedCarIds].filter((id) => !inspCars.has(id))
+      const carsToCheck = rule?.require_inspection === false ? [] : [...checkedCarIds].filter((id) => !inspCars.has(id))
       if (carsToCheck.length > 0) {
         // LOG-30: a .limit(2000) a PostgREST 1000-es plafonján csonkult, és a régebben használt autók
         // kiestek — lapozva, az utolsó 120 napra (ennél régebbi „előző nap” úgyis kötelező ellenőrzést jelent)
@@ -482,7 +536,7 @@ export default function Dashboard() {
                   {c.openIssues > 0 && <Link to="/hibak" className="badge warning" style={{ textDecoration: 'none' }}><Icon name="wrench" size={12} />{c.openIssues} hiba</Link>}
                   {c.inspected && <span className="badge success"><Icon name="camera" size={12} />ellenőrizve</span>}
                   {!c.inspected && c.waived && <span className="badge primary"><Icon name="shield-check" size={12} />fotó nélkül (engedéllyel)</span>}
-                  {!c.inspected && !c.waived && c.open && <span className="badge warning"><Icon name="camera" size={12} />fotó hiányzik</span>}
+                  {c.photoMissing && <span className="badge warning"><Icon name="camera" size={12} />fotó hiányzik</span>}
                   {c.fueled && <span className="badge"><Icon name="fuel" size={12} />tankolt</span>}
                   {c.openIssues === 0 && !c.inspected && !c.fueled && !c.open && <span className="tiny muted">nincs mai esemény</span>}
                 </div>
@@ -490,6 +544,7 @@ export default function Dashboard() {
             ))}
           </div>
 
+          <InspectionToggleCard />
           <GeofenceCard />
           <TemplatesCard />
 

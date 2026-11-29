@@ -22,6 +22,7 @@ import { useQuery } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
 import HelpSessionsCard from '../components/HelpSessionsCard'
 import WaiverRequest from '../components/WaiverRequest'
+import { inspectionPending } from '../lib/inspectionRule'
 import { useFuelGate } from '../hooks/useDayEnd'
 import { DestNavPrompt } from '../components/NavPromptOverlay'
 
@@ -53,7 +54,7 @@ export default function Home() {
   // Az utolsó kör is kész: nincs több járat-kártya és kiindulás, a raktári rész (elszámolás, nap vége) jön
   const roundsOver = !!todayStatus && !!myRoutes && allRoundsDone(myRoutes.length, todayStatus)
   // Zár: van mai becsekkolás, de nincs kész ellenőrzés és nincs vezetői engedély
-  const inspectionLocked = isCrew && !!today?.checkin && !today.inspectionDone && !today.checkin.inspection_waived_at
+  const inspectionLocked = isCrew && inspectionPending(today)
 
   // Vezetőnek: túl sokan egy autón — ezt rendezni kell, a kezdőlapon is kiemeljük
   const { data: conflicts } = useCrewConflicts(isManagerOrAdmin)

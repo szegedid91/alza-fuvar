@@ -39,7 +39,7 @@ const FIELD_LABEL: Record<string, string> = {
   phone: 'Telefon', plate: 'Rendszám', label: 'Megnevezés', category_id: 'Kategória', active: 'Aktív', crew_size: 'Létszám (fő)', box_sheet: 'Box-lap',
   sort_order: 'Sorrend', name: 'Név', code: 'Kód', text: 'Szöveg', driver_day_rate: 'XL sofőr napidíj', loader_day_rate: 'XL rakodó napidíj',
   box_day_rate: 'Box 1. kör díj', box_round2_day_rate: 'Box 2. kör díj', trainee_day_rate: 'XL betanuló díj', box_trainee_day_rate: 'Box betanuló díj',
-  geo_lat: 'Telephely (szélesség)', geo_lng: 'Telephely (hosszúság)', geo_radius_m: 'Telephely sugár (m)', photo_retention_days: 'Kép-megőrzés (nap)',
+  geo_lat: 'Telephely (szélesség)', geo_lng: 'Telephely (hosszúság)', geo_radius_m: 'Telephely sugár (m)', photo_retention_days: 'Kép-megőrzés (nap)', require_inspection: 'Körbefotózás becsekkoláskor', inspection_required_from: 'Körbefotózás bekapcsolva ekkor',
   arrival_whatsapp_group: 'WhatsApp-csoport link', arrival_whatsapp_group_name: 'WhatsApp-csoport neve', checked_in_at: 'Becsekkolás ideje',
   checked_out_at: 'Kijelentkezés ideje', inspection_waived_at: 'Fotó nélkül továbbengedve', inspection_waived_by: 'Továbbengedte',
   inspection_waive_note: 'Továbbengedés megjegyzés', switch_reason: 'Autócsere oka', prev_car_id: 'Előző autó', manual_checkin: 'Kézi becsekkolás',
@@ -259,6 +259,7 @@ function describe(
           ch.push(s(n, 'geo_lat') ? `telephely: ${s(n, 'geo_radius_m') ?? '?'} m sugár` : 'telephely törölve')
         }
         if (s(o, 'photo_retention_days') !== s(n, 'photo_retention_days')) ch.push(`kép-megőrzés: ${s(o, 'photo_retention_days') ?? '?'} → ${s(n, 'photo_retention_days') ?? '?'} nap`)
+        if (s(o, 'require_inspection') !== s(n, 'require_inspection')) ch.push(`autó körbefotózása becsekkoláskor: ${s(n, 'require_inspection') === 'false' ? 'kikapcsolva' : 'bekapcsolva'}`)
       }
       return `Munkaterület-beállítás — ${ch.join(', ') || 'módosítva'}`
     }

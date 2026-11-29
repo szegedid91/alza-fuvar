@@ -80,6 +80,7 @@ export default function TodayStepper() {
 
   const checkedOut = !!checkin?.checked_out_at
   const inspected = (inspCount ?? 0) > 0
+  const needsInspection = gate.required || inspected || gate.waived
   const electric = car?.fuel_type === 'electric'
   const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' })
 
@@ -89,11 +90,12 @@ export default function TodayStepper() {
       detail: checkin ? `${car?.plate ?? ''} · ${hhmm(checkin.checked_in_at)}` : 'Olvasd be az autó QR-kódját',
       state: checkin ? 'done' : 'next',
     },
-    {
-      key: 'inspection', icon: 'camera', title: 'Autó-ellenőrzés', to: '/ellenorzes', cta: 'Ellenőrzés indítása',
+    // kikapcsolt körbefotózásnál (admin állítja) ez a lépés nincs a napban
+    ...(needsInspection ? [{
+      key: 'inspection', icon: 'camera' as IconName, title: 'Autó-ellenőrzés', to: '/ellenorzes', cta: 'Ellenőrzés indítása',
       detail: inspected ? 'Fotók elmentve' : gate.waived ? `Vezetői engedéllyel fotó nélkül (${hhmm(gate.waivedAt!)})` : checkin ? 'Kötelező — enélkül a nap nem mehet tovább' : '5 fotó körbe az autón, a végén a fülke',
-      state: inspected || gate.waived ? 'done' : !checkin ? 'todo' : 'blocked',
-    },
+      state: (inspected || gate.waived ? 'done' : !checkin ? 'todo' : 'blocked') as StepState,
+    }] : []),
     ...(needsBoxSheet ? [{
       key: 'boxsheet', icon: 'package' as IconName, title: anyDone ? 'Box-lapok' : 'Box-lap', to: '/box-lap', cta: 'Box-lap kitöltése',
       detail: boxSheet?.submitted ? `Lezárva ${hhmm(boxSheet.submittedAt!)} · ${boxSheet.stops} box` : anyDone || roundsOver ? `${boxSheet?.stops ?? 0} box rögzítve` : boxSheet?.stops ? `${boxSheet.stops} box rögzítve` : departed ? 'Boxonként: behelyezett, hiány, visszáru…' : 'A „Kiindultam” jelzés után tölthető',
@@ -128,7 +130,7 @@ export default function TodayStepper() {
   const review = anyDone && !checkedOut
   let next: Step | null = null
   if (!checkin) next = steps[0]
-  else if (!inspected && !gate.waived) next = steps[1]
+  else if (gate.required && !inspected && !gate.waived) next = steps.find((s) => s.key === 'inspection') ?? null
   else if (review) next = null
   else if (needsBoxSheet && !boxSheet?.submitted && !roundsOver) next = steps.find((s) => s.key === 'boxsheet') ?? null
   else if (!checkedOut) next = steps[steps.length - 1]

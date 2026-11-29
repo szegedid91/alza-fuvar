@@ -3,11 +3,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../context/AuthContext'
 import { useToday } from './useToday'
 import { checkInspectionRequirement, type InspectionReason } from '../lib/checkin'
+import { inspectionPending } from '../lib/inspectionRule'
 
 export interface InspectionGateState {
   loading: boolean
   blocked: boolean
   waived: boolean
+  required: boolean // kéri-e egyáltalán a munkaterület a körbefotózást (admin kapcsolja)
   waivedAt: string | null
   error: boolean // az állapot nem volt ellenőrizhető (pl. offline)
   retry: () => void
@@ -25,7 +27,7 @@ export function useInspectionGate(carId: string | undefined, date: string): Insp
   const todayQ = useToday()
   const t = todayQ.data
   const waived = !!t?.checkin?.inspection_waived_at
-  const blocked = !!t?.car && !t.inspectionDone && !waived
+  const blocked = !!t?.car && inspectionPending(t)
   // az okok (9-e / sofőrváltás) csak a ZÁRT kapu szövegében látszanak — kész ellenőrzés után nem kérdezzük le
   // (eddig minden kapu-megnyitás 3 felesleges kérést indított, a Box-lap minden megnyitásakor is)
   const reasonsQ = useQuery({
@@ -46,6 +48,7 @@ export function useInspectionGate(carId: string | undefined, date: string): Insp
     // Hibánál NEM nyitunk kaput (a fotó nem kerülhető meg azzal, hogy nincs térerő)
     blocked,
     waived,
+    required: t?.inspectionRequired !== false,
     waivedAt: t?.checkin?.inspection_waived_at ?? null,
     // csak akkor hiba, ha NINCS adat: ha a tárolt állapot megvan (pl. az ellenőrzés kész), egy sikertelen
     // újraolvasás gyenge térerőnél ne zárja ki a futárt a Box-lapról a box előtt

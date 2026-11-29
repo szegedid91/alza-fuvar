@@ -16,6 +16,7 @@ import SetOffAlarmOverlay from './SetOffAlarmOverlay'
 import PhotoHelpBanner from './PhotoHelpBanner'
 import { errMsg } from '../lib/errors'
 import { useToday } from '../hooks/useToday'
+import { inspectionPending } from '../lib/inspectionRule'
 import { useTodayStatusEvents } from '../lib/statusEvents'
 import { APP_SHORT } from '../lib/brand'
 
@@ -248,7 +249,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   // Ellenőrzés-zár: becsekkolás után, amíg nincs 5 fotó vagy vezetői engedély, csak néhány oldal érhető el
   const { data: today } = useToday()
-  const inspectionLocked = isCrew && !!today?.checkin && !today.inspectionDone && !today.checkin.inspection_waived_at
+  const inspectionLocked = isCrew && inspectionPending(today)
   const showStatus = isCrew && !!today?.checkin && !today.checkin.checked_out_at
   // Új verzió: SOHA nem töltünk újra magunktól (a futár elveszítené, hol tart) — az
   // „Új verzió elérhető” sávra koppintva frissül, vagy a Profilban kézzel

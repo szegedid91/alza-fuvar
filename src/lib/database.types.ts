@@ -2797,6 +2797,8 @@ export type Database = {
           loader_day_rate: number
           name: string
           photo_retention_days: number
+          require_inspection: boolean
+          inspection_required_from: string | null
           trainee_day_rate: number
           xl_bonus_amount: number
           xl_bonus_over: number
@@ -2820,6 +2822,8 @@ export type Database = {
           loader_day_rate?: number
           name: string
           photo_retention_days?: number
+          require_inspection?: boolean
+          inspection_required_from?: string | null
           trainee_day_rate?: number
           xl_bonus_amount?: number
           xl_bonus_over?: number
@@ -2843,6 +2847,8 @@ export type Database = {
           loader_day_rate?: number
           name?: string
           photo_retention_days?: number
+          require_inspection?: boolean
+          inspection_required_from?: string | null
           trainee_day_rate?: number
           xl_bonus_amount?: number
           xl_bonus_over?: number

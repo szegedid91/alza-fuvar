@@ -21,7 +21,8 @@ export function useInspectionZone(): void {
 
   const carId = today?.car?.id ?? null
   const workDate = today?.date ?? null
-  const checkedOut = !!today?.checkin?.checked_out_at
+  // kikapcsolt körbefotózásnál (admin állítja) nincs mit figyelni: úgy kezeljük, mint a lezárt napot
+  const checkedOut = !!today?.checkin?.checked_out_at || today?.inspectionRequired === false
   const originLat = today?.checkin?.gps_lat ?? null
   const originLng = today?.checkin?.gps_lng ?? null
 

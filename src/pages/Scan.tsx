@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../context/AuthContext'
 import { useWorkspace } from '../context/WorkspaceContext'
-import { useToday } from '../hooks/useToday'
+import { useToday, type TodayState } from '../hooks/useToday'
+import { inspectionPending } from '../lib/inspectionRule'
 import { useCars } from '../hooks/useCars'
 import { useCarCategories } from '../hooks/useCarCategories'
 import { groupByCategory, crewSizeFor } from '../lib/calendar'
@@ -284,6 +285,10 @@ export default function Scan() {
       }
     }
     await qc.invalidateQueries({ queryKey: ['today'] })
+    // Kikapcsolt körbefotózásnál (admin állítja) a becsekkolással kész: egyből a kezdőlapra, a nap következő lépéséhez.
+    // A frissen betöltött állapotból döntünk; ha az nem érhető el (pl. nincs térerő), marad a fotózás, mint eddig.
+    const fresh = qc.getQueriesData<TodayState>({ queryKey: ['today'] }).map(([, d]) => d).find((d) => d?.date === date && d.checkin?.car_id === car.id)
+    if ((fresh ?? today)?.inspectionRequired === false) { navigate('/'); return }
     // Beolvasás után egyből a fotók: az ellenőrzés oldal mutatja az autót + időt,
     // és sorban viszi végig a nézeteken (körbe az autón, végül a fülke)
     navigate('/ellenorzes', { state: { fromCheckin: true } })
@@ -431,7 +436,7 @@ export default function Scan() {
                 {formatHours(new Date(today.checkin!.checked_out_at).getTime() - new Date(today.checkin!.checked_in_at).getTime())}
               </span>
             </div>
-          ) : !today.inspectionDone && !today.checkin!.inspection_waived_at ? (
+          ) : inspectionPending(today) ? (
             // A becsekkolás fotók nélkül nem teljes — a napot sem lehet lezárni
             <div className="stack" style={{ gap: 8 }}>
               <div className="alert warning row" style={{ gap: 8, alignItems: 'flex-start' }}>
@@ -453,7 +458,7 @@ export default function Scan() {
         </div>
       )}
 
-      {inspection?.required && (
+      {inspection?.required && today?.inspectionRequired !== false && (
         <div className="card stack" style={{ borderColor: 'var(--warning)' }}>
           <div className="row"><Icon name="camera" size={24} style={{ color: 'var(--warning)' }} /><strong>Kötelező autó-ellenőrző fotó</strong></div>
           <p className="small muted">
