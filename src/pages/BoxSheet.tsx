@@ -11,7 +11,7 @@ import StopPhotos, { type StopPhotosHandle } from '../components/StopPhotos'
 import StopItems, { type StopItem } from '../components/StopItems'
 import FieldPhotos from '../components/FieldPhotos'
 import PhotoThumb from '../components/PhotoThumb'
-import { countFieldPhotos, fieldMsg, fieldPhotoList, groupFieldPhotos, markDiffSent, resetDiffSent, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { countFieldPhotos, fieldPhotoList, groupFieldPhotos, markDiffSent, resetDiffSent, type FieldPhoto } from '../lib/stopFieldPhotos'
 import { useDiffSendQueue } from '../hooks/useDiffSendQueue'
 import { BoxIssueButton } from '../components/BoxIssue'
 import InspectionGate from '../components/InspectionGate'
@@ -595,19 +595,20 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
   const sentKey = `box-sent:${stop.id}`
   const [sent, setSent] = useState(() => { try { return localStorage.getItem(sentKey) === '1' } catch { return false } })
   const markSent = () => { setSent(true); try { localStorage.setItem(sentKey, '1') } catch { /* nem kritikus */ } }
-  // A küldés sorban megy: előbb a kijelzőfotó a számokkal, utána az eltérés-fotók FAJTÁNKÉNT külön üzenetben, saját szöveggel
-  // (a WhatsApp egy megosztáshoz egyetlen szöveget enged). „mainSent”: a kijelzőfotó üzenete már kiment.
+  // A küldés EGY megosztás: a kijelzőfotók és az eltérés-fotók együtt mennek (a WhatsApp így egy albumba rakja őket,
+  // a fajtákat elválasztó kártyák jelölik). „mainSent”: a box üzenete már kiment. Ha utána még készül eltérés-fotó,
+  // azt az app külön felkínálja.
   const mainKey = `box-sent:${stop.id}:main`
   const [mainSent, setMainSent] = useState(() => { try { return localStorage.getItem(mainKey) === '1' } catch { return false } })
   const markMainSent = () => { setMainSent(true); try { localStorage.setItem(mainKey, '1') } catch { /* nem kritikus */ } }
   const diffQueue = useDiffSendQueue(stop.id, fieldPhotos)
-  const nextDiff = diffQueue[0] ?? null
+  const pendingDiffs = diffQueue.reduce((n, g) => n + g.ids.length, 0)
   // a kijelzőfotó üzenete rendben van: kiment, vagy kézzel továbbléptek / box-hibát jelentettek
   const mainDone = sent || mainSent
   // kész a küldés: a kijelzőfotó rendben, ÉS nincs várakozó eltérés-fotó — a még el nem küldött eltérés-fotót az app
   // mindig felkínálja (akkor is, ha a kijelzőfotó már korábban kiment, vagy a futár azt kihagyta)
-  const allSent = mainDone && !nextDiff
-  // „még nem volt elküldve”: az egész küldés elölről (kijelzőfotó, utána az eltérés-fotók fajtánként)
+  const allSent = mainDone && pendingDiffs === 0
+  // „még nem volt elküldve”: az egész küldés elölről (kijelzőfotók és eltérés-fotók együtt)
   function restartSend() {
     setSent(false); setMainSent(false)
     try { localStorage.removeItem(sentKey); localStorage.removeItem(mainKey) } catch { /* nem kritikus */ }
@@ -636,11 +637,11 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
     setSharing(true)
     try { if ((await photosRef.current?.share()) === 'shared') markMainSent() } catch { /* a megosztás hibáját a fotó-rész jelzi */ } finally { setSharing(false) }
   }
-  // a soron következő eltérés-fajta képei (az elküldöttet a fotó-rész jegyzi meg, a sor magától lép tovább)
+  // a box üzenete után készült, még el nem küldött eltérés-fotók (az elküldöttet a fotó-rész jegyzi meg)
   async function sendDiff() {
-    if (!nextDiff) return
+    if (pendingDiffs === 0) return
     setSharing(true)
-    try { await photosRef.current?.shareDiff(nextDiff.field, nextDiff.ids) } catch { /* a megosztás hibáját a fotó-rész jelzi */ } finally { setSharing(false) }
+    try { await photosRef.current?.shareDiffs() } catch { /* a megosztás hibáját a fotó-rész jelzi */ } finally { setSharing(false) }
   }
   // Box-hiba: a bejelentés a megjegyzésbe kerül (így a box kitöltöttnek számít), és az üzenete már ment a csoportba
   function issueReported(kindLabel: string, note: string) {
@@ -693,13 +694,11 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
       <BoxIssueButton box={{ id: stop.box_id, code: stop.box_code, name: name || null }} stopId={stop.id} courierName={courierName} onReported={issueReported} />
 
       {/* A fő gomb: előbb küldés a csoportba, utána kész */}
-      {mainDone && nextDiff ? (
+      {mainDone && pendingDiffs > 0 ? (
         <>
-          <div className="small" style={{ textAlign: 'center' }}>
-            {diffQueue.length > 1 ? `Még ${diffQueue.length} eltérés-üzenet van hátra.` : 'Még az eltérés-fotók vannak hátra.'}
-          </div>
+          <div className="small" style={{ textAlign: 'center' }}>Még {pendingDiffs} eltérés-fotó nincs elküldve.</div>
           <button type="button" className="btn" style={{ minHeight: 60, fontSize: 17 }} disabled={sharing} onClick={() => void sendDiff()}>
-            <Icon name="send" />{sharing ? 'Megosztás…' : `${fieldMsg(nextDiff.field)}: ${nextDiff.ids.length} kép küldése`}
+            <Icon name="send" />{sharing ? 'Megosztás…' : `Eltérés-fotók küldése (${pendingDiffs} kép)`}
           </button>
           <button type="button" className="link-btn tiny" style={{ alignSelf: 'center' }} onClick={skipDiffs}>tovább küldés nélkül</button>
         </>
@@ -732,7 +731,7 @@ function FillStop({ stop, box, courierName, onPatch, resetKey = 0, seqLabel = nu
             <Icon name={last ? 'flag' : 'check'} />{routeFinish ? 'Járat kész' : last ? 'Kész — vissza a járathoz' : 'Kész, következő box'}
           </button>
           {!filled && <div className="tiny muted" style={{ textAlign: 'center' }}>Írd be a behelyezett darabszámot.</div>}
-          {/* nem „újraküldés”: visszaáll oda, mintha még nem lett volna elküldve — így a kijelzőfotó UTÁN az eltérés-fotók is újra mennek */}
+          {/* nem „újraküldés”: visszaáll oda, mintha még nem lett volna elküldve — így a kijelzőfotókkal együtt az eltérés-fotók is újra mennek */}
           <button type="button" className="link-btn tiny" style={{ alignSelf: 'center' }} disabled={sharing} onClick={restartSend}>még nem küldtem el — küldés elölről</button>
         </>
       )}

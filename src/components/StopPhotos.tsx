@@ -11,7 +11,8 @@ import { sharePhotos, canShareFiles, openWhatsApp } from '../lib/groupMessage'
 import { STOP_FIELDS, stopMessageLines, type BoxStop, type StopNumKey } from '../lib/boxSheet'
 import { toast } from '../lib/toast'
 import { MAX_STOP_PHOTOS, aiPhotoPaths, photoLabel } from '../lib/stopPhotos'
-import { countFieldPhotos, diffGroupText, fieldBlob, fieldMsg, hasFieldBlob, markDiffSent, rememberFieldBlob, resetDiffSent, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { countFieldPhotos, fieldBlob, fieldMsg, fieldPhotoLine, hasFieldBlob, markDiffSent, rememberFieldBlob, resetDiffSent, withGroupCards, type FieldPhoto } from '../lib/stopFieldPhotos'
+import { makeGroupCard } from '../lib/groupCard'
 import { useDiffSendQueue } from '../hooks/useDiffSendQueue'
 import PhotoSlot, { type CapturedPhoto } from './PhotoSlot'
 import CameraCapture from './CameraCapture'
@@ -27,8 +28,9 @@ type AiResult = Partial<Record<StopNumKey, number | null>> & { codes?: string[];
 // számokat (előtölti a mezőket — a futár ellenőrzi), és ugyanaz a kép egy koppintással
 // a WhatsApp-csoportba megy a kész szöveggel.
 export type ShareResult = 'shared' | 'cancelled' | 'unsupported'
-// share: a kijelzőfotó üzenete; shareDiff: egy eltérés-fajta képei KÜLÖN üzenetben, saját szöveggel
-export interface StopPhotosHandle { share: () => Promise<ShareResult>; shareDiff: (field: string, ids: string[]) => Promise<ShareResult> }
+// share: a box üzenete — a kijelzőfotók ÉS az eltérés-fotók egy megosztásban (a WhatsApp így egy albumba rakja őket);
+// shareDiffs: csak a még el nem küldött eltérés-fotók (pl. a küldés után készült képek), szintén egy megosztásban
+export interface StopPhotosHandle { share: () => Promise<ShareResult>; shareDiffs: () => Promise<ShareResult> }
 
 // fill: a futár a box előtt áll — a fotó után a kiolvasás magától indul, a „Küldés a csoportba” a képernyő
 // fő gombja (a szülő hívja a share()-t), itt nincs külön gombsor és hosszú magyarázat.
@@ -36,7 +38,7 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
   stop: BoxStop; boxLabel: string; boxAddress?: string | null; courierName: string; onPatch: (patch: Partial<BoxStop>) => void
   // csomagszintű eltérések (a csoportüzenetbe soronként) és a box sorszáma a járaton (n/of)
   items?: StopItemLike[]; seqLabel?: string | null
-  // az eltérés-számlálók mellé készített képek: a kijelzőfotó üzenete UTÁN, fajtánként külön üzenetben mennek a csoportba
+  // az eltérés-számlálók mellé készített képek: a kijelzőfotókkal EGYÜTT mennek a csoportba, fajtánként elválasztó kártyával
   fieldPhotos?: Record<string, FieldPhoto[]>
   fill?: boolean; onSent?: () => void
   // readOnly: a lezárt napon csak a mentett fotók látszanak — új fotó, kiolvasás és küldés nincs
@@ -173,21 +175,48 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
     onError: (e) => toast.error('Kiolvasás nem sikerült: ' + (errMsg(e, 'ismeretlen hiba'))),
   })
 
-  // 2) küldés a csoportba (a telefon megosztás-menüjén át, mint a hibánál)
+  // A még el nem küldött eltérés-fotók fajtánként, a küldés sorrendjében
+  const diffQueue = useDiffSendQueue(stop.id, fieldPhotos)
+  const pendingDiffIds = diffQueue.flatMap((g) => g.ids)
+  // Ami ebből most küldhető (a kép már a memóriában van): a képsor fajtánként egy elválasztó kártyával, és a szöveg sora
+  function diffPayload() {
+    const groups = diffQueue
+      .map((g) => { const have = g.ids.map((id) => ({ id, blob: fieldBlob(id) })).filter((x): x is { id: string; blob: Blob } => !!x.blob); return { field: g.field, ids: have.map((x) => x.id), blobs: have.map((x) => x.blob) } })
+      .filter((g) => g.ids.length > 0)
+    return {
+      ids: groups.flatMap((g) => g.ids),
+      line: fieldPhotoLine(groups),
+      blobs: withGroupCards(groups, (field, count) => makeGroupCard(fieldMsg(field), count, stop.box_code)),
+    }
+  }
+
+  // 2) küldés a csoportba (a telefon megosztás-menüjén át, mint a hibánál): MINDEN kép egy megosztásban megy —
+  // elöl a kijelzőfotók, utánuk az eltérés-fotók fajtánként, minden fajta előtt egy nagy betűs elválasztó kártyával.
+  // Egyszer kell csoportot választani, és a WhatsApp egy albumba (egy buborékba) rakja a képeket.
   const share = useMutation({
     mutationFn: async () => {
-      // Első sor: box, cím, idő, név — alatta soronként a számok, végül a megjegyzés
+      // Első sor: box, cím, idő, név — alatta soronként a számok, az eltérés-fotók sora, végül a megjegyzés
       const head = [seqLabel ? `${seqLabel}. box` : null, boxLabel, boxAddress, new Date().toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' }), courierName].filter((x): x is string => !!x).join(' – ')
-      const lines = [head, ...stopMessageLines(stop), ...itemLines(items)]
-      if (stop.note) lines.push(`Megjegyzés: ${stop.note}`)
-      const text = lines.join('\n')
-      const blobs = [...taken.map((p) => p.blob), ...savedPaths.filter((sp) => !taken.some((p) => p.path === sp)).map((sp) => savedBlobs[sp]).filter((b): b is Blob => !!b)]
-      // fotó nélkül (vagy ha a készülék nem tud képet átadni): a kész szöveg megy a WhatsAppba
-      if (blobs.length === 0 || !shareOk) { openWhatsApp(text); return 'shared' as ShareResult }
-      const res = await sharePhotos(blobs, text, `box-${stop.box_code ?? 'foto'}`)
-      if (res === 'unsupported') { openWhatsApp(text); return 'shared' as ShareResult }
-      // a „küldve” jelölés nem tarthatja fel a futárt (térerő nélkül később úgyis látszik a fotó)
-      if (res === 'shared') void supabase.from('box_sheet_stop_photos').update({ sent_at: new Date().toISOString() }).eq('stop_id', stop.id).is('sent_at', null).then(() => qc.invalidateQueries({ queryKey: ['stop-photos', stop.id] }))
+      const diff = diffPayload()
+      const build = (withDiff: boolean) => {
+        const lines = [head, ...stopMessageLines(stop), ...itemLines(items)]
+        if (withDiff && diff.line) lines.push(diff.line)
+        if (stop.note) lines.push(`Megjegyzés: ${stop.note}`)
+        return lines.join('\n')
+      }
+      const blobs = [...taken.map((p) => p.blob), ...savedPaths.filter((sp) => !taken.some((p) => p.path === sp)).map((sp) => savedBlobs[sp]).filter((b): b is Blob => !!b), ...diff.blobs]
+      // ha a készülék nem tud képet átadni: a kész szöveg megy a WhatsAppba, az eltérés-fotókat pedig nem kínáljuk újra
+      if (!shareOk) { openWhatsApp(build(false)); markDiffSent(stop.id, pendingDiffIds); return 'shared' as ShareResult }
+      // fotó nélkül: csak a szöveg
+      if (blobs.length === 0) { openWhatsApp(build(false)); return 'shared' as ShareResult }
+      const res = await sharePhotos(blobs, build(true), `box-${stop.box_code ?? 'foto'}`)
+      // a képek átadása nem sikerült: a szöveg megy; az eltérés-fotók várakozók maradnak, külön még elküldhetők
+      if (res === 'unsupported') { openWhatsApp(build(false)); return 'shared' as ShareResult }
+      if (res === 'shared') {
+        markDiffSent(stop.id, diff.ids)
+        // a „küldve” jelölés nem tarthatja fel a futárt (térerő nélkül később úgyis látszik a fotó)
+        void supabase.from('box_sheet_stop_photos').update({ sent_at: new Date().toISOString() }).eq('stop_id', stop.id).is('sent_at', null).then(() => qc.invalidateQueries({ queryKey: ['stop-photos', stop.id] }))
+      }
       return res
     },
     onSuccess: (res) => {
@@ -195,25 +224,20 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
       else if (res === 'cancelled') toast.info('A megosztás megszakadt — újra megpróbálhatod.')
     },
   })
-  // 3) egy eltérés-fajta képei külön üzenetben: „3/12. box – AB1234 · … – név / Érvénytelen kód: 2 db – 3 kép”
-  const diffQueue = useDiffSendQueue(stop.id, fieldPhotos)
-  const shareDiff = useMutation({
-    mutationFn: async ({ field, ids }: { field: string; ids: string[] }) => {
+  // 3) csak a még el nem küldött eltérés-fotók (a box üzenete után készült képek) — ezek is egy megosztásban, kártyákkal
+  const shareDiffs = useMutation({
+    mutationFn: async (): Promise<ShareResult> => {
+      const diff = diffPayload()
+      if (diff.ids.length === 0) { toast.info('A képek még töltődnek — próbáld újra pár másodperc múlva.'); return 'cancelled' }
       const head = [seqLabel ? `${seqLabel}. box` : null, boxLabel, courierName].filter((x): x is string => !!x).join(' – ')
-      const text = diffGroupText({ head, field, counter: Number((stop as unknown as Record<string, unknown>)[field] ?? 0), photos: ids.length })
-      const blobs = ids.map((id) => fieldBlob(id)).filter((b): b is Blob => !!b)
-      // ha a készülék nem tud képet átadni (vagy a kép még nem töltődött le): a szöveg megy
-      if (blobs.length === 0 || !shareOk) { openWhatsApp(text); return 'shared' as ShareResult }
-      const res = await sharePhotos(blobs, text, `box-${stop.box_code ?? 'foto'}-${field}`)
-      if (res === 'unsupported') { openWhatsApp(text); return 'shared' as ShareResult }
+      const res = await sharePhotos(diff.blobs, [head, diff.line].filter(Boolean).join('\n'), `box-${stop.box_code ?? 'foto'}-elteres`)
+      if (res === 'shared') { markDiffSent(stop.id, diff.ids); toast.success('A WhatsAppban válaszd a csoportot és küldd el.') }
+      else if (res === 'cancelled') toast.info('A megosztás megszakadt — újra megpróbálhatod.')
+      else toast.error('A képek megosztása ezen a készüléken nem sikerült.')
       return res
     },
-    onSuccess: (res, v) => {
-      if (res === 'shared') { markDiffSent(stop.id, v.ids); toast.success('A WhatsAppban válaszd a csoportot és küldd el.') }
-      else if (res === 'cancelled') toast.info('A megosztás megszakadt — újra megpróbálhatod.')
-    },
   })
-  useImperativeHandle(ref, () => ({ share: () => share.mutateAsync(), shareDiff: (field, ids) => shareDiff.mutateAsync({ field, ids }) }))
+  useImperativeHandle(ref, () => ({ share: () => share.mutateAsync(), shareDiffs: () => shareDiffs.mutateAsync() }))
   // ha a fotók közt van már elküldött, a megálló „küldve” (újranyitáskor is)
   const anySent = (saved ?? []).some((p) => !!p.sent_at)
   useEffect(() => { if (anySent) onSent?.() }, [anySent]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -276,12 +300,12 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
           </button>
         </div>
       )}
-      {/* az eltérés-fotók fajtánként külön üzenetben mennek (a kitöltő képernyőn ezt a fő gomb kínálja sorban) */}
-      {!fill && diffQueue.map((g) => (
-        <button key={g.field} type="button" className="btn secondary sm" disabled={shareDiff.isPending} onClick={() => shareDiff.mutate(g)}>
-          <Icon name="send" size={14} />{fieldMsg(g.field)}: {g.ids.length} kép küldése
+      {/* a box üzenete után készült (még el nem küldött) eltérés-fotók külön is elküldhetők — a kitöltő képernyőn ezt a fő gomb kínálja */}
+      {!fill && pendingDiffIds.length > 0 && (
+        <button type="button" className="btn secondary sm" disabled={shareDiffs.isPending || !shareOk} onClick={() => shareDiffs.mutate()}>
+          <Icon name="send" size={14} />Eltérés-fotók küldése ({pendingDiffIds.length} kép)
         </button>
-      ))}
+      )}
       {/* ha már minden eltérés-fotó kiment, de újra kell: visszaáll „még nem volt elküldve” állapotba, és a gombok újra megjelennek */}
       {!fill && diffQueue.length === 0 && countFieldPhotos(fieldPhotos) > 0 && (
         <button type="button" className="link-btn tiny" style={{ padding: 0, textAlign: 'left' }} onClick={() => resetDiffSent(stop.id)}>az eltérés-fotók még nem mentek el — küldés újra</button>

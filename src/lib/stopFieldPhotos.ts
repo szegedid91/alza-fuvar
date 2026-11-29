@@ -30,8 +30,9 @@ export function fieldPhotoList(byField: Record<string, FieldPhoto[]> | undefined
     .flatMap((field) => byField[field].filter((p) => !!p.storage_path).map((p) => ({ field, short: fieldShort(field), path: p.storage_path!, id: p.id })))
 }
 
-// ---- Küldés a csoportba: az eltérés-fotók a kijelzőfotó UTÁN, fajtánként KÜLÖN üzenetben mennek, saját szöveggel ----
-// (A WhatsApp egy megosztáshoz egyetlen szöveget enged, ezért fajtánként külön megosztás kell; az app sorban kínálja őket.)
+// ---- Küldés a csoportba: az eltérés-fotók a kijelzőfotókkal EGY megosztásban mennek (így a WhatsApp egy albumba rakja
+// őket), fajtánként egymás után, minden fajta előtt egy elválasztó kártyával. Ami a küldéskor még nem volt meg
+// (később készült kép), azt az app utána külön felkínálja. ----
 
 // az eltérés-fajta teljes neve, ahogy a csoportüzenetben is szerepel („Érvénytelen kód”, „Ne helyezd be”…)
 export const fieldMsg = (field: string): string => STOP_FIELDS.find((f) => f.key === field)?.msg ?? field
@@ -109,8 +110,21 @@ export function pendingDiffGroups(order: { id: string; field: string }[], sent: 
   return out
 }
 
-// Egy fajta üzenete: első sor a box (és ki küldi), alatta a fajta a darabszámmal és a képek számával
-export function diffGroupText(p: { head: string; field: string; counter: number; photos: number }): string {
-  const what = `${fieldMsg(p.field)}${p.counter > 0 ? `: ${p.counter} db` : ''}`
-  return `${p.head}\n${what} – ${p.photos} kép`
+// A csoportüzenet sora a képek sorrendjében: „Eltérés-fotók: Érvénytelen kód 2 kép · Ne helyezd be 1 kép”
+export function fieldPhotoLine(groups: DiffGroup[]): string | null {
+  if (groups.length === 0) return null
+  return `Eltérés-fotók: ${groups.map((g) => `${fieldMsg(g.field)} ${g.ids.length} kép`).join(' · ')}`
+}
+
+// A megosztás képsora: fajtánként egy elválasztó kártya, utána annak a fajtának a képei. A kártyát a hívó adja
+// (böngészőben rajzolt kép); ahol nem készíthető, a képek kártya nélkül, de ugyanebben a sorrendben mennek.
+export function withGroupCards(groups: { field: string; blobs: Blob[] }[], makeCard: (field: string, count: number) => Blob | null): Blob[] {
+  const out: Blob[] = []
+  for (const g of groups) {
+    if (g.blobs.length === 0) continue
+    const card = makeCard(g.field, g.blobs.length)
+    if (card) out.push(card)
+    out.push(...g.blobs)
+  }
+  return out
 }
