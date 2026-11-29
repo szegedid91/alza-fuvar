@@ -13,6 +13,7 @@ import { toast } from '../lib/toast'
 import { MAX_STOP_PHOTOS, aiPhotoPaths, photoLabel } from '../lib/stopPhotos'
 import { countFieldPhotos, fieldBlob, fieldMsg, hasFieldBlob, markDiffSent, rememberFieldBlob, resetDiffSent, withGroupCards, type FieldPhoto } from '../lib/stopFieldPhotos'
 import { makeGroupCard } from '../lib/groupCard'
+import { dropSheets, prepareDiffSheets, readySheets } from '../lib/diffSheet'
 import { useDiffSendQueue } from '../hooks/useDiffSendQueue'
 import PhotoSlot, { type CapturedPhoto } from './PhotoSlot'
 import CameraCapture from './CameraCapture'
@@ -178,15 +179,30 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
   // A még el nem küldött eltérés-fotók fajtánként, a küldés sorrendjében
   const diffQueue = useDiffSendQueue(stop.id, fieldPhotos)
   const pendingDiffIds = diffQueue.flatMap((g) => g.ids)
-  // Ami ebből most küldhető (a kép már a memóriában van): a képsor fajtánként egy elválasztó kártyával
+  // Az összefűzött képek (fejléc + legfeljebb két fotó) ELŐRE elkészülnek a háttérben: a megosztást a böngésző csak a
+  // koppintáson belül engedi, akkor már nem lehet rajzolásra várni. Újra nekifut, ha új kép készül vagy letöltődik.
+  const sheetMeta = { boxCode: stop.box_code, courier: courierName }
+  const [, setSheetTick] = useState(0)
+  const sheetSig = diffQueue.map((g) => `${g.field}:${g.ids.map((id) => (hasFieldBlob(id) ? id : `${id}?`)).join(',')}`).join('|')
+  useEffect(() => {
+    if (readOnly || !sheetSig) return
+    prepareDiffSheets(stop.id, diffQueue, sheetMeta, () => setSheetTick((n) => n + 1))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheetSig, readOnly, stop.box_code, courierName])
+  // Ami most küldhető. Fajtánként: ha az összefűzött képei elkészültek, AZOK mennek (a felirat a fotóval egy kép, nem
+  // tud elválni tőle). Ha még nem (vagy a böngésző nem tud rajzolni): elválasztó kártya, utána a fotók külön.
   function diffPayload() {
-    const groups = diffQueue
-      .map((g) => { const have = g.ids.map((id) => ({ id, blob: fieldBlob(id) })).filter((x): x is { id: string; blob: Blob } => !!x.blob); return { field: g.field, ids: have.map((x) => x.id), blobs: have.map((x) => x.blob) } })
-      .filter((g) => g.ids.length > 0)
-    return {
-      ids: groups.flatMap((g) => g.ids),
-      blobs: withGroupCards(groups, (field, count) => makeGroupCard(fieldMsg(field), count, stop.box_code)),
+    const ids: string[] = []
+    const blobs: Blob[] = []
+    for (const g of diffQueue) {
+      const ready = readySheets(stop.id, g, sheetMeta)
+      if (ready) { ids.push(...g.ids); blobs.push(...ready); continue }
+      const have = g.ids.map((id) => ({ id, blob: fieldBlob(id) })).filter((x): x is { id: string; blob: Blob } => !!x.blob)
+      if (have.length === 0) continue
+      ids.push(...have.map((x) => x.id))
+      blobs.push(...withGroupCards([{ field: g.field, blobs: have.map((x) => x.blob) }], (field, count) => makeGroupCard(fieldMsg(field), count, stop.box_code)))
     }
+    return { ids, blobs }
   }
 
   // 2) küldés a csoportba (a telefon megosztás-menüjén át, mint a hibánál): a box üzenete — a szöveg a kijelzőfotóval.
@@ -215,14 +231,14 @@ const StopPhotos = forwardRef<StopPhotosHandle, {
       else if (res === 'cancelled') toast.info('A megosztás megszakadt — újra megpróbálhatod.')
     },
   })
-  // 3) az eltérés-fotók a box üzenete UTÁN, egy megosztásban: fajtánként egy elválasztó kártya, utána a fajta képei.
+  // 3) az eltérés-fotók a box üzenete UTÁN, egy megosztásban: fajtánként összefűzött képek (fejléc + legfeljebb két fotó).
   // Szöveg NINCS hozzá (az már elöl kiment) — így a WhatsApp az egészet egy albumban hagyja.
   const shareDiffs = useMutation({
     mutationFn: async (): Promise<ShareResult> => {
       const diff = diffPayload()
       if (diff.ids.length === 0) { toast.info('A képek még töltődnek — próbáld újra pár másodperc múlva.'); return 'cancelled' }
       const res = await sharePhotos(diff.blobs, '', `box-${stop.box_code ?? 'foto'}-elteres`)
-      if (res === 'shared') { markDiffSent(stop.id, diff.ids); toast.success('A WhatsAppban válaszd a csoportot és küldd el.') }
+      if (res === 'shared') { markDiffSent(stop.id, diff.ids); dropSheets(diff.ids); toast.success('A WhatsAppban válaszd a csoportot és küldd el.') }
       else if (res === 'cancelled') toast.info('A megosztás megszakadt — újra megpróbálhatod.')
       else toast.error('A képek megosztása ezen a készüléken nem sikerült.')
       return res
