@@ -319,6 +319,68 @@ export type Database = {
         }
         Relationships: []
       }
+      car_sims: {
+        Row: {
+          car_id: string | null
+          created_at: string
+          iccid: string | null
+          id: string
+          label: string | null
+          manager_fields: string[]
+          note: string | null
+          phone: string | null
+          pin: string | null
+          pin2: string | null
+          puk: string | null
+          puk2: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          car_id?: string | null
+          created_at?: string
+          iccid?: string | null
+          id?: string
+          label?: string | null
+          manager_fields?: string[]
+          note?: string | null
+          phone?: string | null
+          pin?: string | null
+          pin2?: string | null
+          puk?: string | null
+          puk2?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          car_id?: string | null
+          created_at?: string
+          iccid?: string | null
+          id?: string
+          label?: string | null
+          manager_fields?: string[]
+          note?: string | null
+          phone?: string | null
+          pin?: string | null
+          pin2?: string | null
+          puk?: string | null
+          puk2?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "car_sims_car_id_fkey"
+            columns: ["car_id"]
+            isOneToOne: false
+            referencedRelation: "cars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       box_stop_field_photos: {
         Row: {
           created_at: string
@@ -3283,6 +3345,21 @@ export type Database = {
       }
       takeover_candidates: { Args: never; Returns: Json }
       route_question: { Args: never; Returns: Json }
+      car_sims_for_manager: {
+        Args: { p_workspace: string }
+        Returns: {
+          car_id: string | null
+          iccid: string | null
+          id: string
+          label: string | null
+          manager_fields: string[]
+          phone: string | null
+          pin: string | null
+          pin2: string | null
+          puk: string | null
+          puk2: string | null
+        }[]
+      }
       claim_route: { Args: { p_route_id: string | null }; Returns: Json }
       storage_workspace_ok: { Args: { objname: string }; Returns: boolean }
       tick_inspection_reminders: { Args: never; Returns: undefined }

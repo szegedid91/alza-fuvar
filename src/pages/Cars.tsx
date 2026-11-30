@@ -9,6 +9,7 @@ import ConfirmButton from '../components/ConfirmButton'
 import Icon from '../components/Icon'
 import { carQrPayload, qrDataUrl } from '../lib/qr'
 import QrPrintSheet from '../components/QrPrintSheet'
+import CarSimsCard from '../components/CarSimsCard'
 import { errMsg } from '../lib/errors'
 import { APP_SHORT } from '../lib/brand'
 
@@ -594,6 +595,9 @@ export default function Cars() {
       {all.some((c) => c.active) && (
         <button className="btn secondary sm" onClick={() => setPrintSel({})}><Icon name="printer" />QR-kódok nyomtatása (választható méret)</button>
       )}
+
+      {/* Az autók SIM-kártyái és kódjai: az admin kezeli, a menedzser csak azt látja, amit az admin megosztott vele */}
+      <CarSimsCard />
     </div>
   )
 }
