@@ -373,6 +373,7 @@ export default function Adjustments() {
         // A kiválasztott munkatárs e havi előlege — rögzítés előtt jó látni (teljes havi lista, LOG-10)
         const monthAdv = selected ? sumAdvances(monthRows ?? [], ym) : 0
         if (all.length === 0) return null
+        const otherCount = shown.filter((a) => a.work_date.slice(0, 7) !== ym).length
         return (
           <div className="card stack">
             <div className="between">
@@ -390,13 +391,18 @@ export default function Adjustments() {
               </div>
             )}
             {shown.length === 0 && <div className="tiny muted">Nincs rögzített tétel ennél a munkatársnál.</div>}
-            {shown.map((a) => (
-              <div key={a.id} className="between" style={{ gap: 8 }}>
-                <div style={{ minWidth: 0 }}>
+            {otherCount > 0 && <div className="tiny muted">Halványan: nem a(z) {monthTitle(ym)} havi tétel.</div>}
+            {shown.map((a) => {
+              // Más hónapban elszámolt tétel halványan — a fenti havi összegbe nem számít bele
+              const rowYm = a.work_date.slice(0, 7)
+              const other = rowYm !== ym
+              return (
+              <div key={a.id} className={`between${other ? ' adj-other' : ''}`} style={{ gap: 8 }}>
+                <div className="adj-info" style={{ minWidth: 0 }}>
                   <div className="small" style={{ fontWeight: 600 }}>{(a.user as unknown as { full_name: string | null } | null)?.full_name ?? 'Ismeretlen'}</div>
                   <div className="tiny muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {a.type === 'advance' ? `Kifizetve: ${formatDate(a.paid_on ?? a.work_date)}` : formatDate(a.work_date)}
-                    {a.paid_on && a.paid_on.slice(0, 7) !== a.work_date.slice(0, 7) ? ` · ${monthTitle(a.work_date.slice(0, 7))} havi elszámolás` : ''}
+                    {other || (a.paid_on && a.paid_on.slice(0, 7) !== rowYm) ? ` · ${monthTitle(rowYm)} havi elszámolás` : ''}
                     {a.reason ? ` · ${a.reason}` : ''}{a._by ? ` · ${a._by}` : ''}
                   </div>
                   {a.covered_dates && a.covered_dates.length > 0 && (
@@ -422,7 +428,8 @@ export default function Adjustments() {
                   </ConfirmButton>
                 </div>
               </div>
-            ))}
+              )
+            })}
           </div>
         )
       })()}

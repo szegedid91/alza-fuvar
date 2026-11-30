@@ -358,6 +358,8 @@ a { color: var(--primary); }
 .day-chip .day-chip-sub { font-size: 11px; font-weight: 500; opacity: .75; }
 .day-chip.paid { flex-direction: row; gap: 6px; background: var(--bg-elev-2); border-style: dashed; color: var(--text-muted, inherit); cursor: default; opacity: .8; }
 .day-chip.paid .icon { color: var(--success); }
+/* Előleg / levonás lista: más hónap tétele halványan (a gombok maradnak teljes erővel) */
+.adj-other .adj-info, .adj-other .badge { opacity: .45; }
 /* Vezetői csempék: ikon + cím + leírás */
 .hub { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .hub a { position: relative; }
