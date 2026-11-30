@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanCode, cleanIccid, cleanManagerFields, iccidTail, managerSees, maskCode } from './carSims'
+import { cleanCode, cleanIccid, cleanManagerFields, iccidTail, managerSees, maskCode, maskSecret } from './carSims'
 
 describe('SIM-kártyák', () => {
   it('a kódból és a kártyaszámból csak a számjegyek maradnak; az üres érték null', () => {
@@ -16,6 +16,10 @@ describe('SIM-kártyák', () => {
     expect(maskCode('1234')).toBe('••••')
     expect(maskCode('12345678')).toBe('••••••••')
     expect(maskCode(null)).toBe('—')
+    // a kiosk jelszó takarva mindig ugyanolyan hosszú — a hossza se áruljon el semmit
+    expect(maskSecret('ab')).toBe('••••••••')
+    expect(maskSecret('nagyon-hosszu-jelszo-123')).toBe('••••••••')
+    expect(maskSecret(null)).toBe('—')
   })
   it('a menedzserrel megosztott kódok: csak ismert kulcs, rögzített sorrendben', () => {
     expect(cleanManagerFields(['puk', 'iccid', 'pin'])).toEqual(['pin', 'puk'])

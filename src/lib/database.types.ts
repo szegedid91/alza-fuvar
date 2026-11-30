@@ -325,6 +325,7 @@ export type Database = {
           created_at: string
           iccid: string | null
           id: string
+          kiosk_password: string | null
           label: string | null
           manager_fields: string[]
           note: string | null
@@ -342,6 +343,7 @@ export type Database = {
           created_at?: string
           iccid?: string | null
           id?: string
+          kiosk_password?: string | null
           label?: string | null
           manager_fields?: string[]
           note?: string | null
@@ -359,6 +361,7 @@ export type Database = {
           created_at?: string
           iccid?: string | null
           id?: string
+          kiosk_password?: string | null
           label?: string | null
           manager_fields?: string[]
           note?: string | null

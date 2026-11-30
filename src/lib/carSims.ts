@@ -20,6 +20,8 @@ export interface CarSim {
   puk2: string | null
   manager_fields: string[]
   note?: string | null
+  // a telefon kiosk-módjának jelszava — CSAK az admin kapja meg a szervertől, a menedzser soha
+  kiosk_password?: string | null
 }
 
 // a kód csak számjegy lehet (a beírt szóközök, kötőjelek kiesnek); üres → null
@@ -45,3 +47,6 @@ export function managerSees(fields: string[]): string {
   const f = cleanManagerFields(fields)
   return f.length === 0 ? 'semmit — a kártyát sem látja' : f.map((k) => SIM_CODES.find((c) => c.key === k)!.label).join(', ')
 }
+
+// takart jelszó: mindig nyolc pont (a hossza se látsszon); üresen gondolatjel
+export const maskSecret = (v: string | null | undefined): string => (v ? '••••••••' : '—')

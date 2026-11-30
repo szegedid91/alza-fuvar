@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase'
 import { useWorkspace } from '../context/WorkspaceContext'
 import { useAuth } from '../context/AuthContext'
 import { useCars } from '../hooks/useCars'
-import { SIM_CODES, cleanCode, cleanIccid, cleanManagerFields, iccidTail, managerSees, maskCode, type CarSim, type SimCodeKey } from '../lib/carSims'
+import { SIM_CODES, cleanCode, cleanIccid, cleanManagerFields, iccidTail, managerSees, maskCode, maskSecret, type CarSim, type SimCodeKey } from '../lib/carSims'
 import { toast } from '../lib/toast'
 import { errMsg } from '../lib/errors'
 import ConfirmButton from './ConfirmButton'
@@ -14,8 +14,8 @@ import Icon from './Icon'
 // ADMIN: mindent lát és szerkeszt, és kártyánként bejelöli, mely kódokat láthatja a menedzser.
 // MENEDZSER: csak azokat a kártyákat és kódokat látja, amiket az admin megosztott — a szerver csak ennyit ad ki neki.
 // A kódok alapból takarva vannak, a „Megmutat” gombra látszanak; a készüléken nem tárolódnak (lásd NO_PERSIST).
-type Draft = { id: string | null; car_id: string; label: string; phone: string; iccid: string; pin: string; pin2: string; puk: string; puk2: string; manager_fields: SimCodeKey[] }
-const emptyDraft = (): Draft => ({ id: null, car_id: '', label: '', phone: '', iccid: '', pin: '', pin2: '', puk: '', puk2: '', manager_fields: [] })
+type Draft = { id: string | null; car_id: string; label: string; phone: string; iccid: string; pin: string; pin2: string; puk: string; puk2: string; kiosk_password: string; manager_fields: SimCodeKey[] }
+const emptyDraft = (): Draft => ({ id: null, car_id: '', label: '', phone: '', iccid: '', pin: '', pin2: '', puk: '', puk2: '', kiosk_password: '', manager_fields: [] })
 
 export default function CarSimsCard() {
   const { currentWorkspaceId } = useWorkspace()
@@ -32,7 +32,7 @@ export default function CarSimsCard() {
     staleTime: 0, gcTime: 60_000,
     queryFn: async (): Promise<CarSim[]> => {
       if (isAdmin) {
-        const { data, error: e } = await supabase.from('car_sims').select('id, car_id, label, phone, iccid, pin, pin2, puk, puk2, manager_fields, note').eq('workspace_id', currentWorkspaceId!).order('created_at')
+        const { data, error: e } = await supabase.from('car_sims').select('id, car_id, label, phone, iccid, pin, pin2, puk, puk2, kiosk_password, manager_fields, note').eq('workspace_id', currentWorkspaceId!).order('created_at')
         if (e) throw e
         return (data ?? []) as CarSim[]
       }
@@ -49,6 +49,8 @@ export default function CarSimsCard() {
       const values = {
         workspace_id: currentWorkspaceId, car_id: d.car_id || null, label: d.label.trim() || null, phone: d.phone.trim() || null, iccid: cleanIccid(d.iccid),
         pin: cleanCode(d.pin), pin2: cleanCode(d.pin2), puk: cleanCode(d.puk), puk2: cleanCode(d.puk2), manager_fields: cleanManagerFields(d.manager_fields),
+        // a kiosk jelszó szabad szöveg (betű, szám, jel) — úgy mentjük, ahogy be van írva, csak a széle szóközei nélkül
+        kiosk_password: d.kiosk_password.trim() || null,
       }
       const q = d.id ? supabase.from('car_sims').update(values).eq('id', d.id).select('id') : supabase.from('car_sims').insert(values).select('id')
       const { data, error: e } = await q
@@ -68,7 +70,7 @@ export default function CarSimsCard() {
   const copy = (text: string, what: string) => { void navigator.clipboard?.writeText(text).then(() => toast.success(`${what} a vágólapon.`), () => undefined) }
   const edit = (s: CarSim) => setDraft({
     id: s.id, car_id: s.car_id ?? '', label: s.label ?? '', phone: s.phone ?? '', iccid: s.iccid ?? '',
-    pin: s.pin ?? '', pin2: s.pin2 ?? '', puk: s.puk ?? '', puk2: s.puk2 ?? '', manager_fields: cleanManagerFields(s.manager_fields ?? []),
+    pin: s.pin ?? '', pin2: s.pin2 ?? '', puk: s.puk ?? '', puk2: s.puk2 ?? '', kiosk_password: s.kiosk_password ?? '', manager_fields: cleanManagerFields(s.manager_fields ?? []),
   })
 
   // a menedzsernek, ha semmit nem osztottak meg vele, a kártya meg sem jelenik
@@ -120,6 +122,16 @@ export default function CarSimsCard() {
               )
             })}
           </div>
+          {/* a telefon kiosk jelszava: CSAK az admin látja (a menedzser a szervertől sem kapja meg) */}
+          {isAdmin && (
+            <button type="button" className="between" disabled={!s.kiosk_password || shown !== s.id}
+              title={s.kiosk_password && shown === s.id ? 'Koppints a másoláshoz' : undefined}
+              style={{ gap: 8, padding: '6px 8px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg)', color: 'inherit', font: 'inherit', cursor: s.kiosk_password && shown === s.id ? 'copy' : 'default' }}
+              onClick={() => s.kiosk_password && copy(s.kiosk_password, 'Kiosk jelszó')}>
+              <span className="tiny muted">Kiosk jelszó · csak admin</span>
+              <span style={{ fontWeight: 700, overflowWrap: 'anywhere', textAlign: 'right' }}>{shown === s.id ? (s.kiosk_password ?? '—') : maskSecret(s.kiosk_password)}</span>
+            </button>
+          )}
           {shown === s.id && s.iccid && <div className="tiny muted">Teljes kártyaszám: <span className="num">{s.iccid}</span></div>}
           {isAdmin && <div className="tiny muted">A menedzser lát: {managerSees(s.manager_fields)}</div>}
         </div>
@@ -159,6 +171,12 @@ export default function CarSimsCard() {
                 </label>
               </div>
             ))}
+          </div>
+          <div className="field">
+            <label>Kiosk jelszó (a telefonhoz) — csak admin látja</label>
+            <input className="input" type="text" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={draft.kiosk_password}
+              onChange={(e) => setDraft({ ...draft, kiosk_password: e.target.value })} />
+            <span className="tiny muted">Ezt a menedzser soha nem látja, és megosztani sem lehet vele.</span>
           </div>
           <div className="tiny muted">A menedzser lát: {managerSees(draft.manager_fields)}</div>
           <div className="row" style={{ gap: 6 }}>
