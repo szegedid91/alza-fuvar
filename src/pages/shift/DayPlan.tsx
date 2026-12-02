@@ -51,8 +51,10 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
   const [addedXl, setAddedXl] = useState<string[]>([])
   // a listáról levett (üres) XL autók — csak erre a megnyitásra; ha van rajta beosztás, úgyis látszik
   const [hiddenXl, setHiddenXl] = useState<string[]>([])
+  // a listáról levett üres járat-sorok (pl. aznap nem megy a J) — csak erre a megnyitásra
+  const [hiddenSlots, setHiddenSlots] = useState<string[]>([])
   const [traineeMode, setTraineeMode] = useState(false)
-  useEffect(() => { setExtraRows(0); setAddedXl([]); setHiddenXl([]); setError(null) }, [day])
+  useEffect(() => { setExtraRows(0); setAddedXl([]); setHiddenXl([]); setHiddenSlots([]); setError(null) }, [day])
 
   useRealtimeInvalidate(currentWorkspaceId, ['shifts'], [['shift-day']])
   // A nap sorai + az előző három hét (ebből jön: ki melyik autóval szokott menni, a járat-párok, a szokásos XL autók)
@@ -95,7 +97,7 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
     const rank = (r: BoxRow) => (r.night ? 0 : 1000) + (order.get((r.night ?? r.morning)?.route_id ?? '') ?? 500)
     const rows = [...byCar.values()].sort((a, b) => rank(a) - rank(b) || plateOf(a.carId!).localeCompare(plateOf(b.carId!)))
     const taken = new Set(rows.map((r) => r.night?.route_id).filter(Boolean))
-    const empty: BoxRow[] = slotRoutes.filter((r) => !taken.has(r.id)).map((r) => ({ key: `slot-${r.id}`, carId: null, slotRoute: r.id }))
+    const empty: BoxRow[] = slotRoutes.filter((r) => !taken.has(r.id) && !hiddenSlots.includes(r.id)).map((r) => ({ key: `slot-${r.id}`, carId: null, slotRoute: r.id }))
     const extra: BoxRow[] = Array.from({ length: extraRows }, (_, i) => ({ key: `extra-${i}`, carId: null }))
     // sorrend: a járatok sorrendjében vegyesen (kitöltött és üres), a járat nélküli és a plusz sorok a végén
     const all = [...rows, ...empty].sort((a, b) => {
@@ -104,7 +106,7 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
     })
     return [...all, ...extra]
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dayRows, activeRoutes, slotRoutes, extraRows, carById])
+  }, [dayRows, activeRoutes, slotRoutes, extraRows, hiddenSlots, carById])
 
   // ---- XL sorok: a napon szereplő és a szokásos (utóbbi két hét) XL autók ----
   const xlCarIds = useMemo(() => {
@@ -322,10 +324,11 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
                     <span />
                   </div>
                 )}
-                {/* a kézzel hozzáadott, még üres sor levehető */}
-                {!row.carId && row.key.startsWith('extra-') && (
+                {/* az üres sor levehető: a kézzel hozzáadott és a ki nem osztott járaté is (pl. aznap nem megy) */}
+                {!row.carId && (
                   <div className="dp-foot" style={{ justifyContent: 'flex-end' }}>
-                    <button type="button" className="link-btn tiny" onClick={() => setExtraRows((x) => Math.max(0, x - 1))}>sor levétele</button>
+                    <button type="button" className="link-btn tiny" title="Üres sor levétele a listáról"
+                      onClick={() => (row.slotRoute ? setHiddenSlots((p) => [...p, row.slotRoute!]) : setExtraRows((x) => Math.max(0, x - 1)))}>sor levétele</button>
                   </div>
                 )}
                 {row.carId && (

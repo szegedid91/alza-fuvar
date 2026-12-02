@@ -154,6 +154,9 @@ describe('DayPlan — napi beosztás járatonként', () => {
     expect(badges()).toEqual(['R', 'G', '–'])
     await click(inRow(boxRows()[2], 'sor levétele'))
     expect(badges()).toEqual(['R', 'G'])
+    // a ki nem osztott járat üres sora is levehető (pl. aznap nem megy a G)
+    await click(inRow(boxRows()[1], 'sor levétele'))
+    expect(badges()).toEqual(['R'])
     // a szokásos (üres) XL autó levétele — ugyanott, a sor alján
     expect(host.querySelectorAll('.dp-plate').length).toBe(1)
     await click(inRow(host.querySelector('.dp-row:not(.box)')!, 'sor levétele'))
