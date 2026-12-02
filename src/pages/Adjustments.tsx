@@ -11,6 +11,7 @@ import { readPayBasis, savePayBasis } from '../lib/payBasis'
 import { openReceipt } from '../lib/receipt'
 import { monthTitle, shiftMonth } from '../lib/calendar'
 import ConfirmButton from '../components/ConfirmButton'
+import PersonPicker from '../components/PersonPicker'
 import type { Enums } from '../lib/database.types'
 import { toast } from '../lib/toast'
 import Icon from '../components/Icon'
@@ -61,6 +62,7 @@ export default function Adjustments() {
 
   // Csak munkatársnak van napidíjas bére — a vezetők nem kaphatnak előleget/levonást itt
   const crew = (members ?? []).filter((m) => isCrewRole(m.role))
+  const crewOptions = useMemo(() => (members ?? []).filter((m) => isCrewRole(m.role)).map((m) => ({ id: m.id, label: memberLabel(m) })).sort((a, b) => a.label.localeCompare(b.label, 'hu')), [members])
 
   const { data: list } = useQuery({
     queryKey: ['adjustments', currentWorkspaceId],
@@ -235,10 +237,8 @@ export default function Adjustments() {
         </div>
         <div className="field">
           <label>Munkatárs</label>
-          <select className="select" value={userId} onChange={(e) => setUserId(e.target.value)}>
-            <option value="">— válassz —</option>
-            {crew.map((m) => <option key={m.id} value={m.id}>{memberLabel(m)}</option>)}
-          </select>
+          {/* Kereshető: gépelésre szűkül a lista (ékezet nélkül is), koppintásra választ */}
+          <PersonPicker value={userId} options={crewOptions} placeholder="Keresés név szerint…" onChange={setUserId} />
         </div>
         <div className="field">
           <label>Típus</label>
@@ -290,9 +290,9 @@ export default function Adjustments() {
                         className={`chip day-chip ${sel ? 'active' : ''} ${paid ? 'paid' : ''}`}
                         title={`${w.label}${paid ? ' — már kifizetve' : ''}${w.checkedIn ? '' : ' — nem csekkolt be'}`}
                         onClick={() => toggleDay(w.date)}>
-                        {paid && <Icon name="check" size={16} />}
-                        <span>{shortDay(w.date)}</span>
-                        <span className="day-chip-sub">{paid ? 'fizetve' : w.rate > 0 ? formatHuf(w.rate) : w.label}{!paid && !w.checkedIn ? ' · nincs csekk' : ''}</span>
+                        <span className="row" style={{ gap: 4 }}>{paid && <Icon name="check" size={14} />}{shortDay(w.date)}</span>
+                        {/* a nap díja a már kifizetett napon is látszik, kicsiben */}
+                        <span className="day-chip-sub">{paid ? `fizetve${w.rate > 0 ? ` · ${formatHuf(w.rate)}` : ''}` : w.rate > 0 ? formatHuf(w.rate) : w.label}{!paid && !w.checkedIn ? ' · nincs csekk' : ''}</span>
                       </button>
                     )
                   })}
