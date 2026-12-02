@@ -4,6 +4,8 @@ import { supabase } from '../lib/supabase'
 import { fetchAll } from '../lib/fetchAll'
 import { useAuth } from '../context/AuthContext'
 import { monthRange, currentYm, buildDayComps, payForDay, payrollDays, xlPayOf, boxPayOf, accountingView, type PayrollRow, type PayRole, type AdvanceBasis } from '../lib/payroll'
+import { monthCloseChecks, type CloseGroup } from '../lib/monthClose'
+import type { PlanShift } from '../lib/dayPlan'
 import { readPayBasis, savePayBasis } from '../lib/payBasis'
 import { formatHuf, isCrewRole, formatDate, formatDateTime, parseHuf, todayISO } from '../lib/labels'
 import { exportRowsToXlsx } from '../lib/export'
@@ -22,7 +24,7 @@ interface WorkspaceRate { id: string; name: string; driver: number; loader: numb
 // Havi zárás: zárolt hónapra a DB-trigger tiltja a bér-befolyásoló írásokat
 // (előleg/levonás, beosztás, becsekkolás, tankolás). Csak admin zárolhat/oldhat.
 // Nem külön kártya: a hónap összesítő kártyájának alján, munkaterületenként egy sor.
-function MonthLockRows({ ym, workspaces }: { ym: string; workspaces: WorkspaceRate[] }) {
+function MonthLockRows({ ym, workspaces, checks }: { ym: string; workspaces: WorkspaceRate[]; checks: Record<string, CloseGroup[]> }) {
   const { profile } = useAuth()
   const qc = useQueryClient()
   const [error, setError] = useState<string | null>(null)
@@ -55,8 +57,25 @@ function MonthLockRows({ ym, workspaces }: { ym: string; workspaces: WorkspaceRa
       {error && <div className="alert error">{error}</div>}
       {workspaces.map((w) => {
         const lock = (locks ?? []).find((l) => l.workspace_id === w.id)
+        const groups = checks[w.id] ?? []
         return (
-          <div key={w.id} className="between" style={{ gap: 8 }}>
+          <div key={w.id} className="stack" style={{ gap: 8 }}>
+          {/* Zárás előtti ellenőrzőlista — zárolt hónapnál már nincs mit nézni */}
+          {!lock && (groups.length === 0 ? (
+            <div className="alert success row" style={{ gap: 6 }}><Icon name="check-circle" size={16} />Zárás előtti ellenőrzés{workspaces.length > 1 ? ` — ${w.name}` : ''}: minden rendben, a hónap zárható.</div>
+          ) : (
+            <div className="alert warn stack" style={{ gap: 6 }}>
+              <div className="row" style={{ gap: 6 }}><Icon name="alert-triangle" size={16} />Zárás előtt nézd meg{workspaces.length > 1 ? ` — ${w.name}` : ''}:</div>
+              {groups.map((g) => (
+                <div key={g.title}>
+                  <div className="small" style={{ fontWeight: 700 }}>{g.title}</div>
+                  {g.lines.slice(0, 8).map((l, i) => <div key={i} className="tiny" style={{ fontWeight: 500 }}>{l}</div>)}
+                  {g.lines.length > 8 && <div className="tiny muted">és még {g.lines.length - 8}…</div>}
+                </div>
+              ))}
+            </div>
+          ))}
+          <div className="between" style={{ gap: 8 }}>
             <div style={{ minWidth: 0 }}>
               <div className="small row" style={{ gap: 6, fontWeight: 700 }}>
                 <Icon name={lock ? 'lock' : 'unlock'} size={14} style={{ color: lock ? 'var(--warning)' : 'var(--text-dim)' }} />
@@ -74,6 +93,7 @@ function MonthLockRows({ ym, workspaces }: { ym: string; workspaces: WorkspaceRa
               {lock ? <><Icon name="unlock" />Feloldás</> : <><Icon name="lock" />Hónap zárolása</>}
             </ConfirmButton>
           </div>
+          </div>
         )
       })}
     </div>
@@ -90,7 +110,7 @@ export default function Payroll() {
   const range = useMemo(() => monthRange(ym), [ym])
 
   const { data, isLoading, isError, error: loadError } = useQuery({
-    queryKey: ['payroll', ym, basis, today, 'v8'],
+    queryKey: ['payroll', ym, basis, today, 'v9'],
     queryFn: async () => {
       // admin minden tenantot lát; a hónap-szintű lekérdezések lapozva jönnek
       // (1000 sor felett is teljesek), és minden hiba dob — csonka adatból nem számolunk bért
@@ -107,7 +127,7 @@ export default function Payroll() {
         // A hónap UTÁNI nap is kell (lte): annak az éjszakai köre a hónap utolsó estéjén indul, tehát ide számít
         fetchAll((f, t) => supabase.from('check_ins').select('user_id, work_date, workspace_id')
           .gte('work_date', range.start).lte('work_date', range.endExclusive).order('id').range(f, t)),
-        fetchAll((f, t) => supabase.from('shifts').select('driver_id, loader_id, trainee_id, work_date, workspace_id, round, is_box, car_id, car:cars(category:car_categories(box_sheet))')
+        fetchAll((f, t) => supabase.from('shifts').select('driver_id, loader_id, trainee_id, work_date, workspace_id, round, is_box, car_id, route_id, car:cars(plate, category:car_categories(box_sheet))')
           .gte('work_date', range.start).lte('work_date', range.endExclusive).order('id').range(f, t)),
         fetchAll((f, t) => supabase.from('adjustments').select('user_id, type, amount, work_date, paid_on, reason')
           .gte('work_date', range.start).lt('work_date', range.endExclusive).order('id').range(f, t)),
@@ -219,7 +239,16 @@ export default function Payroll() {
         .sort((a, b) => a.workspace.localeCompare(b.workspace) || a.name.localeCompare(b.name))
 
       const wsList: WorkspaceRate[] = Object.values(rates).sort((a, b) => a.name.localeCompare(b.name))
-      return { rows, workspaces: wsList, plannedCount: plannedPeople.size, checkinCount }
+      // A hónapzárás ellenőrzőlistájához: a nyers beosztás (járattal), a nevek és a rendszámok
+      const names: Record<string, string> = {}
+      for (const p of (profiles ?? []) as { id: string; full_name: string | null; email: string | null }[]) names[p.id] = p.full_name || p.email || '—'
+      const plates: Record<string, string> = {}
+      const closeShifts = (rawShifts ?? []).map((x) => {
+        const car = x.car as unknown as { plate: string; category: { box_sheet: boolean } | null } | null
+        if (x.car_id && car?.plate) plates[x.car_id] = car.plate
+        return { car_id: x.car_id, work_date: x.work_date, round: x.round, driver_id: x.driver_id, loader_id: x.loader_id, trainee_id: x.trainee_id, route_id: x.route_id, is_box: x.is_box ?? !!car?.category?.box_sheet, workspace_id: x.workspace_id } as PlanShift & { workspace_id: string }
+      })
+      return { rows, workspaces: wsList, plannedCount: plannedPeople.size, checkinCount, closeShifts, names, plates }
     },
   })
 
@@ -242,6 +271,19 @@ export default function Payroll() {
   const relevant = (r: PayrollRow) => r.days > 0 || r.advances > 0 || r.deductions > 0 || (r.futureDays ?? 0) > 0
   const words = normalize(q).split(/\s+/).filter(Boolean)
   const matches = (r: PayrollRow) => words.every((w) => normalize(r.name).includes(w) || normalize(r.workspace).includes(w))
+  // Hónapzárás előtti ellenőrzőlista munkaterületenként (járat nélküli kör, duplán beosztott ember, túl sok előleg)
+  const closeChecks = useMemo(() => {
+    const out: Record<string, CloseGroup[]> = {}
+    if (!data) return out
+    for (const w of data.workspaces) {
+      out[w.id] = monthCloseChecks({
+        ym, today, shifts: data.closeShifts.filter((x) => x.workspace_id === w.id),
+        nameOf: (id) => data.names[id] ?? 'Ismeretlen', plateOf: (id) => data.plates[id] ?? '?',
+        rows: data.rows.filter((r) => r.workspaceId === w.id), fmt: formatHuf,
+      })
+    }
+    return out
+  }, [data, ym, today])
   const shownRows = (data?.rows ?? []).filter((r) => (words.length ? matches(r) : !onlyWorked || relevant(r)))
   const workedCount = (data?.rows ?? []).filter(relevant).length
   const totals = (data?.rows ?? []).reduce(
@@ -291,7 +333,7 @@ export default function Payroll() {
           <button className="btn ghost sm" disabled={ym === currentYm()} onClick={() => setYm(currentYm())}>Ez a hónap</button>
           <button className="btn secondary sm" disabled={!data || data.rows.length === 0} onClick={() => void exportXlsx()}><Icon name="file-text" />Exportálás Excelbe</button>
         </div>
-        {data && <MonthLockRows ym={ym} workspaces={data.workspaces} />}
+        {data && <MonthLockRows ym={ym} workspaces={data.workspaces} checks={closeChecks} />}
       </div>
 
       {isLoading && <><Skeleton rows={3} /><Skeleton rows={4} /></>}

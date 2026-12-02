@@ -32,6 +32,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/elolegek': 'Előleg / levonás', '/bizonyitek': 'Bizonyíték-fotók', '/ber': 'Bér / kimutatás',
   '/statisztika': 'Statisztika', '/kepek': 'Képek', '/tortenet': 'Előzmények', '/naplo': 'Napló', '/jarat-valtozasok': 'Járat-változások',
   '/box-lap': 'Box-lap', '/box-lapok': 'Box-lapok', '/boxok': 'AlzaBox kereső', '/jaratok': 'Járatok',
+  '/tobb': 'Több', '/beallitasok': 'Beállítások',
 }
 
 // Lehúzásra frissítés (pull-to-refresh): a lap tetején lefelé húzva minden
@@ -276,9 +277,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
   if (isManagerOrAdmin) {
     // A szabad regisztráció ki van kapcsolva (csak meghívóval lehet belépni), a Jóváhagyás helyén a legtöbbet használt oldal áll;
     // ha mégis van jóváhagyásra váró fiók, a kezdőlapon megjelenik a csempéje, a Tagok oldalon pedig figyelmeztet
+    // A vezető napi útja: mi történik most (Élő) → beosztás → előleg; minden más a „Több” alatt.
+    // (A Profil a fejlécből és a Több oldalról is elérhető, a Tagok a Több alól.)
+    nav.push({ to: '/attekintes', icon: 'circle-dot', label: 'Élő' })
     nav.push({ to: '/beosztas-szerkeszto', icon: 'calendar', label: 'Beosztás' })
-    nav.push({ to: '/tagok', icon: 'users', label: 'Tagok' })
-    nav.push({ to: '/profil', icon: 'user', label: 'Profil' })
+    nav.push({ to: '/elolegek', icon: 'wallet', label: 'Előleg' })
+    nav.push({ to: '/tobb', icon: 'grip', label: 'Több' })
   }
 
   return (

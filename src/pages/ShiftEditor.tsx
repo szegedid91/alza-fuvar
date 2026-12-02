@@ -16,6 +16,8 @@ import CrewDaysCard from '../components/CrewDaysCard'
 import { crewDayCounts } from '../lib/crewDayCounts'
 import { accountingView, isNightRound, roundDay } from '../lib/payroll'
 import WeekTable from './shift/WeekTable'
+import DayPlan from './shift/DayPlan'
+import { useSearchParams } from 'react-router'
 import Icon, { type IconName } from '../components/Icon'
 import type { Tables } from '../lib/database.types'
 
@@ -36,15 +38,23 @@ interface MonthData {
   names: Record<string, string>
 }
 
+const VIEW_KEY = 'alza-shift-view-2'
+
 export default function ShiftEditor() {
   const { currentWorkspaceId, currentWorkspace } = useWorkspace()
   const today = todayISO()
 
   // Nézet: heti táblázat (Sheets-szerű) vagy havi naptár — a választás megmarad
-  const [view, setView] = useState<'table' | 'calendar'>(
-    () => (localStorage.getItem('alza-shift-view') === 'calendar' ? 'calendar' : 'table'),
-  )
-  useEffect(() => { localStorage.setItem('alza-shift-view', view) }, [view])
+  // A ?nap=ÉÉÉÉ-HH-NN hivatkozás (pl. a kezdőlap „holnapi beosztás” sorából) a napi nézetet nyitja azon a napon
+  const [params] = useSearchParams()
+  const linkDay = params.get('nap') ?? undefined
+  const [view, setView] = useState<'day' | 'table' | 'calendar'>(() => {
+    if (linkDay) return 'day'
+    // új kulcs: a napi nézet bevezetésekor mindenki azzal indul egyszer (a régi választás a heti tábla volt)
+    const saved = localStorage.getItem(VIEW_KEY)
+    return saved === 'calendar' || saved === 'table' ? saved : 'day'
+  })
+  useEffect(() => { localStorage.setItem(VIEW_KEY, view) }, [view])
 
   const [month, setMonth] = useState(today.slice(0, 7))
   const [selectedDate, setSelectedDate] = useState('') // '' = nincs nap kiválasztva
@@ -258,11 +268,13 @@ export default function ShiftEditor() {
       <SwapApprovals workspaceId={currentWorkspaceId} />
       <RouteCancelCard />
 
-      <div className="tabs" style={{ marginBottom: 0 }}>
-        <button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}><Icon name="clipboard" size={18} />Heti táblázat</button>
+      <div className="tabs compact" style={{ marginBottom: 0 }}>
+        <button className={view === 'day' ? 'active' : ''} onClick={() => setView('day')}><Icon name="sun" size={18} />Napi</button>
+        <button className={view === 'table' ? 'active' : ''} onClick={() => setView('table')}><Icon name="clipboard" size={18} />Heti tábla</button>
         <button className={view === 'calendar' ? 'active' : ''} onClick={() => setView('calendar')}><Icon name="calendar" size={18} />Naptár</button>
       </div>
 
+      {view === 'day' && <DayPlan initialDay={linkDay} />}
       {view === 'table' && <WeekTable />}
 
       {view === 'calendar' && <>

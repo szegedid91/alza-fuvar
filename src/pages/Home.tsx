@@ -14,13 +14,15 @@ import { dayComplete, allRoundsDone } from '../lib/rounds'
 import { CleaningCard } from './Inspection'
 import RouteCard from '../components/RouteCard'
 import RouteTakeover from '../components/RouteTakeover'
-import Icon, { type IconName } from '../components/Icon'
+import Icon from '../components/Icon'
 import { useCrewConflicts } from '../lib/crewConflicts'
 import { usePhotoHelpRequests, useWaiveInspection } from '../lib/photoHelp'
 import { useRealtimeInvalidate } from '../hooks/useRealtime'
 import ConfirmButton from '../components/ConfirmButton'
-import { useQuery } from '@tanstack/react-query'
-import { supabase } from '../lib/supabase'
+import { useHomeCounts } from '../hooks/useHomeCounts'
+import { HUB_GROUPS, groupBadge, managerHubItems, type HubItem } from '../lib/managerHub'
+import ManagerToday from '../components/ManagerToday'
+import HubTiles from '../components/HubTiles'
 import HelpSessionsCard from '../components/HelpSessionsCard'
 import WaiverRequest from '../components/WaiverRequest'
 import { inspectionPending } from '../lib/inspectionRule'
@@ -29,7 +31,7 @@ import RouteQuestion from '../components/RouteQuestion'
 import { useFuelGate } from '../hooks/useDayEnd'
 import { DestNavPrompt } from '../components/NavPromptOverlay'
 
-interface HubItem { to: string; icon: IconName; title: string; desc: string; group?: string; badge?: number }
+const HUB_OPEN_KEY = 'alza-hub-open'
 
 export default function Home() {
   const { profile } = useAuth()
@@ -72,7 +74,7 @@ export default function Home() {
   const { data: photoHelp } = usePhotoHelpRequests(isManagerOrAdmin)
   const waive = useWaiveInspection()
   // Realtime: engedélykérés, fotózás, autó-hiba, segítségkérés, jóváhagyás — a vezető kezdőlapja azonnal frissüljön, ne 30–60 mp késéssel
-  useRealtimeInvalidate(isManagerOrAdmin ? currentWorkspaceId : null, ['check_ins', 'car_inspections', 'car_issues', 'help_sessions', 'profiles'], [['photo-help'], ['crew-conflicts'], ['home-counts']])
+  useRealtimeInvalidate(isManagerOrAdmin ? currentWorkspaceId : null, ['check_ins', 'car_inspections', 'car_issues', 'help_sessions', 'profiles', 'shifts', 'status_events', 'swap_requests'], [['photo-help'], ['crew-conflicts'], ['home-counts'], ['manager-today']])
   const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' })
 
   // Crew: a "Mai nap" lépéssor a főszereplő, ezek csak gyorslinkek — ami az
@@ -89,49 +91,19 @@ export default function Home() {
     { to: '/boxok', icon: 'package', title: 'AlzaBox kereső', desc: '' },
   ]
 
-  // Számok a csempéken: mire kell ránézni (jóváhagyásra váró, nyitott autó-hiba, segítségkérés)
-  const { data: counts } = useQuery({
-    queryKey: ['home-counts', currentWorkspaceId],
-    enabled: isManagerOrAdmin && !!currentWorkspaceId,
-    refetchInterval: 60000,
-    queryFn: async () => {
-      const [p, i, h, bn] = await Promise.all([
-        supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
-        supabase.from('car_issues').select('id', { count: 'exact', head: true }).eq('workspace_id', currentWorkspaceId!).neq('status', 'resolved'),
-        supabase.from('help_sessions').select('id', { count: 'exact', head: true }).eq('workspace_id', currentWorkspaceId!).is('ended_at', null).gt('last_seen_at', new Date(Date.now() - 90_000).toISOString()),
-        supabase.from('box_notes').select('id', { count: 'exact', head: true }).eq('workspace_id', currentWorkspaceId!).eq('status', 'pending'),
-      ])
-      return { pending: p.count ?? 0, issues: i.count ?? 0, help: h.count ?? 0, boxNotes: bn.count ?? 0 }
-    },
+  // Számok a csempéken és a „Ma” kártyán: mire kell ránézni
+  const { data: counts } = useHomeCounts(isManagerOrAdmin)
+  const managerHub = managerHubItems(isAdmin, counts)
+  // A csempe-csoportok összecsukhatók (a választás megmarad): alapból csak a napi munka van nyitva,
+  // minden más egy koppintás — vagy az alsó menü „Több” pontja
+  const [openGroups, setOpenGroups] = useState<string[]>(() => {
+    try { const v = JSON.parse(localStorage.getItem(HUB_OPEN_KEY) ?? 'null'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : ['Napi munka'] } catch { return ['Napi munka'] }
   })
-  const managerHub: HubItem[] = [
-    { group: 'Napi munka', to: '/attekintes', icon: 'layout-dashboard', title: 'Áttekintés', desc: 'Ki hol tart ma' },
-    { group: 'Napi munka', to: '/beosztas-szerkeszto', icon: 'calendar', title: 'Beosztás', desc: 'Heti táblázat, párosok' },
-    { group: 'Napi munka', to: '/jaratok', icon: 'map', title: 'Járatok', desc: 'Boxok sorrendje, terv' },
-    { group: 'Napi munka', to: '/terkep', icon: 'map-pin', title: 'Térkép', desc: 'Autók élőben' },
-    { group: 'Napi munka', to: '/elo-nezet', icon: 'life-buoy', title: 'Élő nézet', desc: 'Segítség, ha elakad', badge: counts?.help },
-    // Jóváhagyás: a szabad regisztráció ki van kapcsolva (csak meghívóval lehet belépni), ezért a csempe csak akkor jelenik meg,
-    // ha mégis van jóváhagyásra váró fiók
-    ...((counts?.pending ?? 0) > 0 ? [{ group: 'Emberek és autók', to: '/jovahagyas', icon: 'user-check', title: 'Jóváhagyás', desc: 'Új regisztrációk', badge: counts?.pending } as HubItem] : []),
-    { group: 'Emberek és autók', to: '/tagok', icon: 'users', title: 'Tagok', desc: 'Szerepek, meghívók' },
-    { group: 'Emberek és autók', to: '/emberek', icon: 'user', title: 'Adatlapok', desc: 'Egy ember minden adata, diagramokkal' },
-    { group: 'Emberek és autók', to: '/autok', icon: 'truck', title: 'Autók', desc: 'QR-kódok, kategóriák' },
-    { group: 'Emberek és autók', to: '/hibak', icon: 'wrench', title: 'Autó-hibák', desc: 'Bejelentések', badge: counts?.issues },
-    { group: 'Pénz és kimutatás', to: '/riportok', icon: 'trending-up', title: 'Riportok', desc: 'Napok, órák, üzemanyag' },
-    { group: 'Pénz és kimutatás', to: '/elolegek', icon: 'wallet', title: 'Előleg / levonás', desc: 'Rögzítés' },
-    { group: 'Pénz és kimutatás', to: '/bizonyitek', icon: 'camera', title: 'Bizonyíték-fotók', desc: 'Kosz, törés' },
-    { group: 'Előzmények', to: '/box-lapok', icon: 'package', title: 'Box-lapok', desc: 'Napi szállítási lapok' },
-    { group: 'Előzmények', to: '/tortenet', icon: 'history', title: 'Előzmények', desc: 'Autók, cserék, események' },
-    { group: 'Előzmények', to: '/kepek', icon: 'image', title: 'Képek', desc: 'Autó, nap, ember szerint' },
-    { group: 'Előzmények', to: '/boxok', icon: 'map-pin', title: 'AlzaBoxok', desc: 'Hol van a box?', badge: counts?.boxNotes },
-  ]
-  if (isAdmin) {
-    managerHub.push({ group: 'Pénz és kimutatás', to: '/ber', icon: 'calculator', title: 'Bér / kimutatás', desc: 'Bér, Excel export' })
-    managerHub.push({ group: 'Pénz és kimutatás', to: '/statisztika', icon: 'target', title: 'Statisztika', desc: 'Átlagok, rangsorok' })
-    managerHub.push({ group: 'Előzmények', to: '/naplo', icon: 'scroll', title: 'Napló', desc: 'Ki mit módosított' })
-    managerHub.push({ group: 'Előzmények', to: '/jarat-valtozasok', icon: 'map', title: 'Járat-változások', desc: 'Feltöltésről feltöltésre, diagramokkal' })
-  }
-  const hubGroups = ['Napi munka', 'Emberek és autók', 'Pénz és kimutatás', 'Előzmények']
+  const toggleGroup = (g: string) => setOpenGroups((cur) => {
+    const next = cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g]
+    try { localStorage.setItem(HUB_OPEN_KEY, JSON.stringify(next)) } catch { /* privát mód: csak erre a megnyitásra szól */ }
+    return next
+  })
 
   return (
     <div className="stack">
@@ -247,23 +219,24 @@ export default function Home() {
         </Link>
       )}
 
-      {isManagerOrAdmin && hubGroups.map((g) => (
-        <div key={g} className="hub-group">
-          <div className="card-title">{g}</div>
-          <div className="hub">
-            {managerHub.filter((i) => i.group === g).map((i) => (
-              <Link key={i.to} to={i.to}>
-                <Icon name={i.icon} />
-                <div style={{ minWidth: 0 }}>
-                  <div className="name">{i.title}</div>
-                  <div className="tiny muted">{i.desc}</div>
-                </div>
-                {!!i.badge && <span className="badge warning hub-badge">{i.badge}</span>}
-              </Link>
-            ))}
+      {isManagerOrAdmin && <ManagerToday counts={counts} />}
+
+      {isManagerOrAdmin && HUB_GROUPS.map((g) => {
+        const open = openGroups.includes(g)
+        const badge = groupBadge(managerHub, g)
+        return (
+          <div key={g} className="hub-group">
+            <button type="button" className="hub-toggle" aria-expanded={open} onClick={() => toggleGroup(g)}>
+              <span>{g}</span>
+              <span className="row" style={{ gap: 8 }}>
+                {!open && badge > 0 && <span className="badge warning">{badge}</span>}
+                <Icon name={open ? 'chevron-up' : 'chevron-down'} size={18} />
+              </span>
+            </button>
+            {open && <HubTiles items={managerHub.filter((i) => i.group === g)} />}
           </div>
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }

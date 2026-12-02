@@ -21,6 +21,8 @@ import type { Tables } from '../../lib/database.types'
 import { errMsg } from '../../lib/errors'
 import { nextShiftValues, isEmptyShift, linkedMorningEdit, routePairs, type ShiftPeople } from '../../lib/shiftCell'
 import { accountingView, roundDay, NIGHT_START, MORNING_START } from '../../lib/payroll'
+import { saveShiftCell } from '../../lib/shiftSave'
+import { scheduleWarnings, warningLine } from '../../lib/dayPlan'
 import { useRealtimeInvalidate } from '../../hooks/useRealtime'
 import { navKey, navTarget, type NavDir } from '../../lib/weekNav'
 
@@ -79,7 +81,7 @@ export default function WeekTable() {
   const [rowBusy, setRowBusy] = useState(false)
 
   // Más vezető / másik fül módosítása azonnal látsszon (LOG-07)
-  useRealtimeInvalidate(currentWorkspaceId, ['shifts'], [['shift-week'], ['shift-cal']])
+  useRealtimeInvalidate(currentWorkspaceId, ['shifts'], [['shift-week'], ['shift-cal'], ['shift-day']])
   const { data: serverShifts, dataUpdatedAt } = useQuery({
     queryKey: ['shift-week', currentWorkspaceId, weekStart, 'v2'],
     enabled: !!currentWorkspaceId,
@@ -310,35 +312,6 @@ export default function WeekTable() {
     return new Set([...carsOf.entries()].filter(([, cs]) => cs.size > 1).map(([k]) => k))
   }, [allShifts])
 
-  // Egy cella mentése a szerverre. A módosítás alapja a SZERVER aktuális sora, nem a cache (LOG-07) — így két vezető /
-  // két fül nem írja felül egymás beírását (korábban mind a négy mező a régi cache-ből ment vissza).
-  async function saveCell(carId: string, date: string, round: number, field: Field | 'route_id', value: string, extra: Partial<Pick<Shift, 'driver_id' | 'loader_id' | 'trainee_id'>> | undefined, mixedBox: boolean | undefined, ws: string, uid: string) {
-    const { data: cur, error: curErr } = await supabase.from('shifts').select('id, driver_id, loader_id, trainee_id, route_id')
-      .eq('car_id', carId).eq('work_date', date).eq('round', round).maybeSingle()
-    if (curErr) throw curErr
-    const next = nextShiftValues(cur, field, value, extra)
-    // LOG-28: járat személy nélkül nem menthető — ne tűnjön el csendben
-    if (field === 'route_id' && value && isEmptyShift(next)) throw new Error('Előbb válassz sofőrt vagy rakodót, utána a járatot.')
-    if (isEmptyShift(next)) {
-      // Minden mező üres → a napi (köri) beosztás törlődik
-      if (cur) {
-        const { error } = await supabase.from('shifts').delete().eq('id', cur.id)
-        if (error) throw error
-      }
-    } else if (cur) {
-      const { error } = await supabase.from('shifts').update(next).eq('id', cur.id)
-      if (error) throw error
-    } else {
-      const { error } = await supabase.from('shifts').upsert({
-        workspace_id: ws, work_date: date, car_id: carId, round,
-        ...next, created_by: uid,
-        // vegyes autó: a nap módja a sorra kerül (kategóriás autónál a szerver állítja be)
-        ...(mixedBox != null ? { is_box: mixedBox } : {}),
-      }, { onConflict: 'car_id,work_date,round' })
-      if (error) throw error
-    }
-  }
-
   // A beírt név AZONNAL megjelenik a táblában (lásd az `overlay` réteget), a mentés a háttérben megy — korábban a szerver
   // olvasása, írása és a hét újratöltése mind a név megjelenése ELŐTT futott le, lassú neten másodpercekig üres maradt a mező.
   // Egy cella mentései sorban futnak (nem előzik meg egymást); hibánál a réteg lekerül, és a valódi állapot látszik.
@@ -356,7 +329,7 @@ export default function WeekTable() {
     setOverlay((o) => ({ ...o, [slot]: { shown, isBox: mixedBox ?? isBox(carId), seq } }))
     const key = `${carId}|${date}`
     const run: Promise<void> = (saveQueue.current.get(key) ?? Promise.resolve())
-      .then(() => saveCell(carId, date, round, field, value, extra, mixedBox, ws, uid))
+      .then(() => saveShiftCell({ carId, date, round, field, value, extra, isBox: mixedBox, ws, uid }))
       .then(() => true, (e) => {
         const msg = errMsg(e, 'Mentési hiba')
         setError(/ROUTE_TAKEN/.test(msg) ? msg.replace(/^.*ROUTE_TAKEN:\s*/, 'Nem menthető: ') : msg)
@@ -487,6 +460,16 @@ export default function WeekTable() {
 
   const weekShiftsOf = (carId: string) => (shifts ?? []).filter((x) => x.car_id === carId)
 
+  // Mire kell ránézni a héten: lefedetlen járat, járat nélküli kör, duplán beosztott ember, hiányos XL páros —
+  // csak a mai és a későbbi napokra (a múlton már nem lehet segíteni)
+  const weekWarnings = useMemo(() => {
+    const names = new Map((members ?? []).map((m) => [m.id, m.full_name || m.email || '—']))
+    const last = addDays(weekStart, 6)
+    return scheduleWarnings(allShifts ?? [], {
+      routes: routes ?? [], nameOf: (id) => names.get(id) ?? 'Ismeretlen', plateOf: (id) => carById.get(id)?.plate ?? '?', crewOf: (id) => crewSizeFor(cars, categories, id),
+    }).filter((w) => w.day >= today && w.day >= weekStart && w.day <= last)
+  }, [allShifts, members, routes, carById, cars, categories, weekStart, today])
+
   // Autó cseréje: a heti beosztások átkerülnek a másik autóra (csak olyanra, amelynek nincs beosztása a héten)
   async function swapCar(fromId: string, toId: string) {
     if (!currentWorkspaceId) return
@@ -612,6 +595,12 @@ export default function WeekTable() {
           <Icon name="send" />{publishBusy ? 'Küldés…' : 'Beosztás kiküldése értesítésben'}
         </ConfirmButton>
         {error && <div className="alert error">{error}</div>}
+        {weekWarnings.length > 0 && (
+          <div className="alert warn stack" style={{ gap: 4 }}>
+            <div className="row" style={{ gap: 6 }}><Icon name="alert-triangle" size={16} />Nézd meg ({weekWarnings.length}):</div>
+            {weekWarnings.map((w, i) => <div key={i} className="small" style={{ fontWeight: 500 }}>{warningLine(w)}</div>)}
+          </div>
+        )}
         {copyMsg && <div className="alert info">{copyMsg}</div>}
         {publishMsg && (
           <div className={`alert ${publishMsg.startsWith('Hiba') || publishMsg.startsWith('Senkit') ? 'error' : publishMsg.startsWith('Beosztás kiküldve') ? 'success' : 'info'}`}>

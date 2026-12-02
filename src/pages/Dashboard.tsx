@@ -133,7 +133,7 @@ const FLAG_META: Record<string, { icon: IconName; to?: string }> = {
 // Autó körbefotózása becsekkoláskor: munkaterületenként ki-be kapcsolható (csak admin).
 // Kikapcsolva a futár a QR-beolvasás után egyből dolgozhat: nincs fotó-lépés, nincs zár, és a hiányzó fotó
 // miatti figyelmeztetések sem mennek ki. Visszakapcsoláskor csak az azután becsekkolóktól kér fotót.
-function InspectionToggleCard() {
+export function InspectionToggleCard() {
   const { profile } = useAuth()
   const { currentWorkspaceId, currentWorkspace, reload } = useWorkspace()
   const qc = useQueryClient()
@@ -178,7 +178,7 @@ function InspectionToggleCard() {
 }
 
 // Telephely (geofence) beállítása — nem tilt, csak jelzi a kívül eső be-/kijelentkezést
-function GeofenceCard() {
+export function GeofenceCard() {
   const { currentWorkspaceId, currentWorkspace, reload } = useWorkspace()
   const [open, setOpen] = useState(false)
   const [lat, setLat] = useState('')
@@ -265,7 +265,7 @@ function GeofenceCard() {
 }
 
 // Hiba-leírás sablonok: a futár a legördülőből választ; itt a vezető kezeli
-function TemplatesCard() {
+export function TemplatesCard() {
   const { currentWorkspaceId } = useWorkspace()
   const { profile } = useAuth()
   const qc = useQueryClient()
@@ -556,9 +556,8 @@ export default function Dashboard() {
             ))}
           </div>
 
-          <InspectionToggleCard />
-          <GeofenceCard />
-          <TemplatesCard />
+          {/* A beállítások (körbefotózás, telephely, hiba-sablonok) külön oldalon vannak — itt csak az, ami éppen történik */}
+          <Link to="/beallitasok" className="tiny muted row" style={{ gap: 4, justifyContent: 'center', textDecoration: 'none' }}><Icon name="wrench" size={14} />Beállítások: körbefotózás, telephely, hiba-sablonok <Icon name="chevron-right" size={14} /></Link>
 
           {data.lastCheckin && (
             <div className="tiny muted row" style={{ justifyContent: 'center', gap: 6 }}>

@@ -32,6 +32,8 @@ const Reports = lazyRetry(() => import('./pages/Reports'), 'Reports')
 const FleetMap = lazyRetry(() => import('./pages/FleetMap'), 'FleetMap')
 const Approvals = lazyRetry(() => import('./pages/Approvals'), 'Approvals')
 const Members = lazyRetry(() => import('./pages/Members'), 'Members')
+const More = lazyRetry(() => import('./pages/More'), 'More')
+const Settings = lazyRetry(() => import('./pages/Settings'), 'Settings')
 const Cars = lazyRetry(() => import('./pages/Cars'), 'Cars')
 const ShiftEditor = lazyRetry(() => import('./pages/ShiftEditor'), 'ShiftEditor')
 const Adjustments = lazyRetry(() => import('./pages/Adjustments'), 'Adjustments')
@@ -129,6 +131,8 @@ export default function App() {
           {isManagerOrAdmin && <Route path="/terkep" element={<FleetMap />} />}
           {isManagerOrAdmin && <Route path="/jovahagyas" element={<Approvals />} />}
           {isManagerOrAdmin && <Route path="/tagok" element={<Members />} />}
+          {isManagerOrAdmin && <Route path="/tobb" element={<More />} />}
+          {isManagerOrAdmin && <Route path="/beallitasok" element={<Settings />} />}
           {isManagerOrAdmin && <Route path="/emberek" element={<People />} />}
           {isManagerOrAdmin && <Route path="/emberek/:id" element={<People />} />}
           {isManagerOrAdmin && <Route path="/autok" element={<Cars />} />}
