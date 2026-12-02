@@ -188,7 +188,7 @@ export default function Payroll() {
             if (d.box != null) { boxDays += d.boxUnits; boxPay += d.box }
             if (d.box2 != null) { boxRound2Days += d.box2Units; boxRound2Pay += d.box2 }
             if (d.trainee != null) { traineeDays++; traineePay += d.trainee }
-            if (d.boxTrainee != null) { boxTraineeDays++; boxTraineePay += d.boxTrainee }
+            if (d.boxTrainee != null) { boxTraineeDays += d.boxTraineeUnits; boxTraineePay += d.boxTrainee }
             if (d.xlBonus != null) { xlBonusDays++; xlBonusPay += d.xlBonus }
             base += d.rate
             workedDays.push({ date, role: d.role, rate: d.rate, rounds: d.rounds, label: d.label })

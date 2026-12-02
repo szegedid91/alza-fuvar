@@ -319,6 +319,26 @@ describe('accountingView — minden kör a saját naptári napján', () => {
     const w = accountingView([row({ driver_id: 'a', round: 1 }), row({ driver_id: 'a', trainee_id: 't', round: 2 })], [])
     expect(payForDay(buildDayComps(w.shifts).get('t|2026-12-01'), RATES).rate).toBe(8000)
   })
+  it('betanuló: két KÜLÖN műszak ugyanazon a naptári napon két betanuló-nap (reggel betanul, este újra indul)', () => {
+    const v = accountingView([
+      row({ driver_id: 'a', trainee_id: 't', work_date: '2026-10-20', round: 2 }), // 10.20 reggel
+      row({ driver_id: 'a', trainee_id: 't', work_date: '2026-10-21', round: 1 }), // 10.20 este
+    ], [])
+    const d = payForDay(buildDayComps(v.shifts).get('t|2026-10-20'), RATES)
+    expect(d).toMatchObject({ rate: 16000, boxTrainee: 16000, boxTraineeUnits: 2 })
+  })
+  it('betanuló, aki ugyanabban a műszakban maga is vitt kört: arra a műszakra csak a kör díja jár', () => {
+    const v = accountingView([row({ driver_id: 'a', trainee_id: 't', round: 1 }), row({ driver_id: 't', round: 2 })], [])
+    const comps = buildDayComps(v.shifts)
+    expect(comps.get('t|2026-11-30')).toBeUndefined()
+    expect(payForDay(comps.get('t|2026-12-01'), RATES)).toMatchObject({ rate: 20000, boxTrainee: null, boxTraineeUnits: 0 })
+    // másik műszakban sofőr, ugyanarra a naptári napra esik: mindkettő jár
+    const w = accountingView([
+      row({ driver_id: 'a', trainee_id: 't', work_date: '2026-12-01', round: 2 }),
+      row({ driver_id: 't', work_date: '2026-12-02', round: 1 }),
+    ], [])
+    expect(payForDay(buildDayComps(w.shifts).get('t|2026-12-01'), RATES)).toMatchObject({ rate: 28000, box: 20000, boxTrainee: 8000 })
+  })
   it('az XL-sor és a nem Box-kör változatlan', () => {
     const xlRow = row({ driver_id: 'a', loader_id: 'b', ...X })
     expect(accountingView([xlRow], []).shifts[0]).toMatchObject({ work_date: '2026-12-01', second: null })

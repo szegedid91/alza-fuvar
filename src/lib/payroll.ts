@@ -96,7 +96,8 @@ export interface RateSet { driver: number; loader: number; trainee: number; box:
 // boxFirst / boxSecond: hány kör megy ALAPDÍJON, és hány a MÁSODIK kör díján. Csak az elszámolási nézetből
 // (accountingView) jön; a „második” az, amit valaki ugyanabban a műszakban az éjszakai kör UTÁN visz (a reggeli).
 // Ha hiányzik (nyers beosztásból számolva), a régi szabály él: aznap mindkét kör = alapdíj + második kör díja.
-export interface DayComp { xlDriver: boolean; xlLoader: boolean; boxR1: boolean; boxR2: boolean; xlTrainee: boolean; boxTrainee: boolean; xlSuccess?: number | null; boxFirst?: number; boxSecond?: number }
+// boxTraineeUnits: hány MŰSZAKBAN volt Box-betanuló (műszakonként egy betanuló-nap) — szintén csak az elszámolási nézetből.
+export interface DayComp { xlDriver: boolean; xlLoader: boolean; boxR1: boolean; boxR2: boolean; xlTrainee: boolean; boxTrainee: boolean; xlSuccess?: number | null; boxFirst?: number; boxSecond?: number; boxTraineeUnits?: number }
 export interface DayPay {
   rate: number
   role: PayRole
@@ -110,6 +111,8 @@ export interface DayPay {
   // hány kör ment alapdíjon / a második kör díján (0, ha egy sem)
   boxUnits: number
   box2Units: number
+  // hány Box betanuló-nap jár aznap (műszakonként egy; 0, ha egy sem)
+  boxTraineeUnits: number
   trainee: number | null
   boxTrainee: number | null
   // XL sikerdíj aznap (null = nem járt)
@@ -166,13 +169,17 @@ export function buildDayComps(shifts: ShiftLike[], xlResults: XlResultLike[] = [
       const c = compOf(uid, s.work_date)
       c.xlSuccess = Math.max(c.xlSuccess ?? 0, success)
     }
-    if (s.trainee_id) { const c = compOf(s.trainee_id, s.work_date); if (isBox) c.boxTrainee = true; else c.xlTrainee = true }
+    if (s.trainee_id) {
+      const c = compOf(s.trainee_id, s.work_date)
+      if (!isBox) c.xlTrainee = true
+      else { c.boxTrainee = true; if (s.second !== undefined) c.boxTraineeUnits = (c.boxTraineeUnits ?? 0) + 1 }
+    }
   }
   return map
 }
 
 export function payForDay(c: DayComp | undefined, r: RateSet | undefined): DayPay {
-  const out: DayPay = { rate: 0, role: 'loader', label: '', driver: null, loader: null, box: null, box2: null, boxUnits: 0, box2Units: 0, trainee: null, boxTrainee: null, xlBonus: null }
+  const out: DayPay = { rate: 0, role: 'loader', label: '', driver: null, loader: null, box: null, box2: null, boxUnits: 0, box2Units: 0, boxTraineeUnits: 0, trainee: null, boxTrainee: null, xlBonus: null }
   const parts: string[] = []
   if (c?.xlDriver) { out.driver = r?.driver ?? 0; out.rate += out.driver; parts.push('XL sofőr'); out.role = 'driver' }
   else if (c?.xlLoader) { out.loader = r?.loader ?? 0; out.rate += out.loader; parts.push('XL rakodó'); out.role = 'loader' }
@@ -195,7 +202,12 @@ export function payForDay(c: DayComp | undefined, r: RateSet | undefined): DayPa
     if (out.role !== 'driver') out.role = 'box'
   }
   if (c?.xlTrainee && !c.xlDriver && !c.xlLoader) { out.trainee = r?.trainee ?? 0; out.rate += out.trainee; parts.push('XL betanuló'); if (parts.length === 1) out.role = 'trainee' }
-  if (c?.boxTrainee && !c.boxR1 && !c.boxR2) { out.boxTrainee = r?.boxTrainee ?? 0; out.rate += out.boxTrainee; parts.push('Box betanuló'); if (parts.length === 1) out.role = 'box_trainee' }
+  // Box-betanuló: műszakonként egy betanuló-nap. Az elszámolási nézetben az „ugyanabban a műszakban sofőr is volt”
+  // eset már ki van szűrve, ezért ott a számláló dönt; nyers beosztásnál a régi szabály: aznap nem vitt Box-kört.
+  if (c?.boxTrainee && (c.boxTraineeUnits != null || (!c.boxR1 && !c.boxR2))) {
+    out.boxTraineeUnits = c.boxTraineeUnits ?? 1
+    out.boxTrainee = out.boxTraineeUnits * (r?.boxTrainee ?? 0); out.rate += out.boxTrainee; parts.push('Box betanuló'); if (parts.length === 1) out.role = 'box_trainee'
+  }
   if (parts.length === 0) {
     // Ha nincs beosztott szerep aznap (becsekkolt, de nincs beosztva), rakodóként számoljuk (alacsonyabb díj)
     out.loader = r?.loader ?? 0; out.rate += out.loader; parts.push('XL rakodó (beosztás nélkül)'); out.role = 'loader'
@@ -347,7 +359,8 @@ export function accountingFetchRange(range: { start: string; endExclusive: strin
 // A nyers beosztás és becsekkolás átírása naptári napokra, a megadott tartományra szűrve.
 //  - Box éjszakai kör: egy nappal korábbra kerül.
 //  - Betanuló: műszakonként EGY betanuló-nap — ha valaki az éjszakai és a reggeli körön is betanul, a reggeli
-//    sorról lekerül (a nap az éjszakaié, vagyis az indulás estéjéé).
+//    sorról lekerül (a nap az éjszakaié, vagyis az indulás estéjéé). Két KÜLÖN műszak (pl. reggel betanul, este
+//    újra indul) két betanuló-nap, akkor is, ha ugyanarra a naptári napra esik.
 //  - Becsekkolás: egy becsekkolás a műszak MINDEN körét fedezi — az éjszakait az előző napon is. Akinek arra a
 //    munkanapra nincs beosztása, annál a becsekkolás napja marad.
 export function accountingView<S extends ShiftLike, C extends { user_id: string; work_date: string }>(
@@ -357,7 +370,10 @@ export function accountingView<S extends ShiftLike, C extends { user_id: string;
   const nightTrainee = new Set<string>()
   // sofőr + munkanap, ahol az éjszakai kört is ő vitte → a reggeli köre a műszak MÁSODIK köre
   const nightDriver = new Set<string>()
+  // sofőr + munkanap: aki a műszakban maga is vitt Box-kört, annak arra a műszakra nem jár betanuló-nap
+  const boxDriver = new Set<string>()
   for (const s of shifts) {
+    if (isBoxRow(s) && s.driver_id) boxDriver.add(`${s.driver_id}|${s.work_date}`)
     if (!isNightRound(s)) continue
     if (s.trainee_id) nightTrainee.add(`${s.trainee_id}|${s.work_date}`)
     if (s.driver_id) nightDriver.add(`${s.driver_id}|${s.work_date}`)
@@ -368,7 +384,7 @@ export function accountingView<S extends ShiftLike, C extends { user_id: string;
   for (const s of shifts) {
     const box = isBoxRow(s)
     const day = roundDay(s)
-    const trainee = box && (s.round ?? 1) === 2 && s.trainee_id && nightTrainee.has(`${s.trainee_id}|${s.work_date}`) ? null : s.trainee_id
+    const trainee = box && s.trainee_id && (boxDriver.has(`${s.trainee_id}|${s.work_date}`) || ((s.round ?? 1) === 2 && nightTrainee.has(`${s.trainee_id}|${s.work_date}`))) ? null : s.trainee_id
     for (const uid of [s.driver_id, s.loader_id, trainee]) {
       if (!uid) continue
       const k = `${uid}|${s.work_date}`
