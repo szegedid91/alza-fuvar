@@ -45,7 +45,11 @@ vi.mock('../../context/WorkspaceContext', () => ({ useWorkspace: () => ({ curren
 vi.mock('../../hooks/useMembers', () => ({ useMembers: () => ({ data: [
   { id: 'a', full_name: 'Anna', email: null, role: 'crew' }, { id: 'b', full_name: 'Bela', email: null, role: 'crew' }, { id: 't', full_name: 'Tanulo', email: null, role: 'crew' },
 ] }) }))
-vi.mock('../../hooks/useCars', () => ({ useCars: () => ({ data: [{ id: 'c1', plate: 'BOX-001', active: true, category_id: 'cat', label: null, category: { box_sheet: true } }] }) }))
+vi.mock('../../hooks/useCars', () => ({ useCars: () => ({ data: [
+  { id: 'c1', plate: 'BOX-001', active: true, category_id: 'cat', label: null, category: { box_sheet: true } },
+  // vegyes autó: nincs kategóriája, naponként Box vagy XL
+  { id: 'mx', plate: 'MIX-001', active: true, category_id: null, label: null, category: null },
+] }) }))
 vi.mock('../../hooks/useCarCategories', () => ({ useCarCategories: () => ({ data: [{ id: 'cat', name: 'Box', box_sheet: true, crew_size: 1 }] }) }))
 vi.mock('../../hooks/useRoutes', () => ({ useRoutes: () => ({ data: [{ id: 'R', code: 'R', active: true }, { id: 'G', code: 'G', active: true }, { id: 'I', code: 'I', active: true }] }) }))
 vi.mock('../../hooks/useRealtime', () => ({ useRealtimeInvalidate: () => undefined }))
@@ -77,6 +81,7 @@ const MORNING = 1, NIGHT = 2
 const row = (work_date: string, round: number, driver_id: string, route_id: string | null = null, trainee_id: string | null = null): Row =>
   ({ id: `r-${work_date}-${round}`, workspace_id: 'ws', work_date, car_id: 'c1', round, driver_id, loader_id: null, trainee_id, route_id, is_box: true })
 const saved = (work_date: string, round: number) => db.shifts.find((r) => r.work_date === work_date && r.round === round)
+const mix = (work_date: string, round: number, driver_id: string, is_box: boolean): Row => ({ ...row(work_date, round, driver_id), id: `m-${work_date}-${round}`, car_id: 'mx', is_box })
 
 async function mount() {
   host = document.createElement('div'); document.body.appendChild(host)
@@ -154,5 +159,27 @@ describe('WeekTable — Box-műszak naptári nap szerint', () => {
     await settle()
     expect(saved('2026-12-05', 1)).toBeUndefined()
     expect(saved('2026-12-05', 2)).toBeUndefined()
+  })
+
+  it('vegyes autó: a másnapi XL páros NEM jelenik meg előző esti éjszakai körként, és az a hely nem írható', async () => {
+    // hétfő: Box nap (reggeli kör), kedd: XL páros ugyanazon az autón
+    db.shifts = [mix('2026-11-30', 2, 'a', true), mix('2026-12-01', 1, 'b', false)]
+    await mount()
+    expect(field(`mx|0|${MORNING}|driver_id`)?.value).toBe('a') // hétfő reggel
+    expect(field(`mx|0|${NIGHT}|driver_id`)?.value).toBe('') // hétfő este: üres, nem a keddi XL sofőr
+    expect(field('mx|1|1|driver_id')?.value).toBe('b') // kedd: XL páros
+    // a foglalt esti helyre írás nem ment semmit, és szól
+    await act(async () => { pickers[`mx|0|${NIGHT}|driver_id`]('t') })
+    await settle()
+    expect(db.shifts.find((r) => r.car_id === 'mx' && r.work_date === '2026-12-01' && r.round === 1)).toMatchObject({ driver_id: 'b', is_box: false })
+    expect(host.querySelector('.alert.error')?.textContent).toContain('másnapra XL páros van beírva')
+  })
+
+  it('vegyes autó: az esti éjszakai kör a másnapi cellában nem látszik XL párosként (a nap Box nap lesz)', async () => {
+    db.shifts = [mix('2026-12-01', 1, 'a', true), mix('2026-12-01', 2, 'a', true)]
+    await mount()
+    expect(field(`mx|0|${NIGHT}|driver_id`)?.value).toBe('a') // hétfő este
+    expect(field(`mx|1|${MORNING}|driver_id`)?.value).toBe('a') // kedd reggel
+    expect([...host.querySelectorAll('button[aria-pressed]')].map((b) => b.textContent).slice(0, 2)).toEqual(['Box', 'Box'])
   })
 })

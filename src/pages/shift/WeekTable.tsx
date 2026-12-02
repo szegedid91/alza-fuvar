@@ -262,6 +262,15 @@ export default function WeekTable() {
     return shiftAt(carId, date, 2) ? [{ kind: 'xl', wd: date, round: 1 }, { kind: 'legacy', wd: date, round: 2 }] : [{ kind: 'xl', wd: date, round: 1 }]
   }
   const isBoxSlot = (k: SlotKind) => k === 'morning' || k === 'night'
+  // A hely sora. VEGYES autónál az 1. kör helye KÖZÖS: vagy a nap XL párosa, vagy az előző este induló éjszakai kör —
+  // a sor jelölése (is_box) dönti el, melyik. A másik nézetben a hely üresnek látszik (és foglalt): a keddi XL páros
+  // NEM jelenhet meg hétfő esti éjszakai körként.
+  const slotShift = (carId: string, slot: Slot) => {
+    const s = shiftAt(carId, slot.wd, slot.round)
+    if (!s || slot.round !== 1 || !isMixed(carId)) return s
+    return (slot.kind === 'night') === !!s.is_box ? s : undefined
+  }
+  const slotBlocked = (carId: string, slot: Slot) => slot.round === 1 && isMixed(carId) && !!shiftAt(carId, slot.wd, 1) && !slotShift(carId, slot)
   // A hely mezői: sofőr, (rakodó — 2 fős XL páros vagy ha be van töltve),
   // (betanuló — ha a sor betanuló-módban van vagy be van töltve)
   const fieldsOf = (carId: string, s: Shift | undefined, kind: SlotKind): Field[] => {
@@ -278,7 +287,7 @@ export default function WeekTable() {
   const rowH = (carId: string) => {
     const perDay = days.map((d) => slotsOn(carId, d))
     const maxSlots = Math.max(...perDay.map((sl) => sl.length))
-    const maxFields = Math.max(...perDay.flatMap((sl) => sl.map((x) => fieldsOf(carId, shiftAt(carId, x.wd, x.round), x.kind).length)))
+    const maxFields = Math.max(...perDay.flatMap((sl) => sl.map((x) => fieldsOf(carId, slotShift(carId, x), x.kind).length)))
     const header = perDay.some((sl) => slotHead(carId, sl)) ? ROUND_LABEL_H + 10 : 0
     return maxSlots * (maxFields * FIELD_H + BLOCK_PAD + header) + (maxSlots - 1) * 6
   }
@@ -353,7 +362,8 @@ export default function WeekTable() {
   // Egy hely szerkesztése. Az ÉJSZAKAI körnél a másnap reggeli (ugyanannak a műszaknak a 2. köre) magától követi:
   // ugyanaz az ember, a betanulója és a szokásos járat-pár — amíg a vezető a reggelire mást nem ír (lásd linkedMorningEdit).
   function editSlot(carId: string, slot: Slot, field: Field | 'route_id', value: string) {
-    const before = shiftAt(carId, slot.wd, slot.round) ?? null
+    if (slotBlocked(carId, slot)) { setError('Ezen az autón másnapra XL páros van beírva, ezért előző este nem indulhat éjszakai körre. Előbb ürítsd ki a másnapi XL mezőket.'); return }
+    const before = slotShift(carId, slot) ?? null
     void setCell(carId, slot.wd, slot.round, field, value, undefined, isBoxSlot(slot.kind))
     if (slot.kind !== 'night') return
     const link = linkedMorningEdit(before, shiftAt(carId, slot.wd, 2) ?? null, field, value, (nightRoute) => {
@@ -703,11 +713,14 @@ export default function WeekTable() {
                       return (
                         <td key={d} style={{ verticalAlign: 'top', background: d === today ? 'rgba(20,184,166,.10)' : rowBg, borderRadius: 8, padding: 4 }}>
                           {slots.map((slot, si) => {
-                            const s = shiftAt(carId, slot.wd, slot.round)
+                            const s = slotShift(carId, slot)
                             const fields = fieldsOf(carId, s, slot.kind)
                             const boxSlot = isBoxSlot(slot.kind)
+                            // vegyes autó: másnapra XL páros van beírva → ezen az estén nem indulhat éjszakai körre
+                            const blocked = slotBlocked(carId, slot)
                             // összekötve a műszak másik körével: ugyanaz az ember viszi az éjszakait és a másnap reggelit
-                            const other = boxSlot ? shiftAt(carId, slot.wd, slot.kind === 'night' ? 2 : 1) : undefined
+                            const otherRaw = boxSlot ? shiftAt(carId, slot.wd, slot.kind === 'night' ? 2 : 1) : undefined
+                            const other = otherRaw?.is_box ? otherRaw : undefined
                             const linked = !!s?.driver_id && other?.driver_id === s.driver_id
                             return (
                               <div key={slot.kind} style={{ marginBottom: si < slots.length - 1 ? 6 : 0 }}>
@@ -738,7 +751,7 @@ export default function WeekTable() {
                                     </span>
                                     {boxSlot && activeRoutes.length > 0 && (
                                       // Melyik járatot viszi (R, G, I…)
-                                      <select className="select" value={s?.route_id ?? ''} disabled={locked} title={slot.kind === 'night' ? 'Éjszakai járat' : 'Reggeli járat'}
+                                      <select className="select" value={s?.route_id ?? ''} disabled={locked || blocked} title={slot.kind === 'night' ? 'Éjszakai járat' : 'Reggeli járat'}
                                         style={{ minHeight: 20, height: 20, padding: '0 16px 0 4px', fontSize: 10, borderRadius: 6, width: 'auto', maxWidth: 70, fontWeight: 700 }}
                                         onChange={(e) => editSlot(carId, slot, 'route_id', e.target.value)}>
                                         <option value="">— járat —</option>
@@ -758,10 +771,10 @@ export default function WeekTable() {
                                         value={val}
                                         options={memberOptions}
                                         fallbackLabel={val && members && !memberIdSet.has(val) ? `${goneNames?.[val] ?? 'Ismeretlen'} — letiltva` : undefined}
-                                        placeholder={FIELD_PH[field]}
-                                        disabled={locked}
+                                        placeholder={blocked ? 'másnap XL-ben megy' : FIELD_PH[field]}
+                                        disabled={locked || blocked}
                                         danger={dup}
-                                        title={dup ? 'Ütközés: ugyanabban a műszakban másik autóra is be van osztva!' : FIELD_LABEL[field]}
+                                        title={blocked ? 'Másnapra XL páros van beírva erre az autóra — ezen az estén nem indulhat éjszakai körre' : dup ? 'Ütközés: ugyanabban a műszakban másik autóra is be van osztva!' : FIELD_LABEL[field]}
                                         onChange={(id) => editSlot(carId, slot, field, id)}
                                         inputData={{ 'data-wk': navKey(carId, di, si + 1, field) }}
                                         onNav={(dir) => handleNav(navKey(carId, di, si + 1, field), dir)}
