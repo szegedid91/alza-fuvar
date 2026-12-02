@@ -22,7 +22,7 @@ import { errMsg } from '../../lib/errors'
 import { nextShiftValues, isEmptyShift, linkedMorningEdit, routePairs, type ShiftPeople } from '../../lib/shiftCell'
 import { accountingView, roundDay, NIGHT_START, MORNING_START } from '../../lib/payroll'
 import { saveShiftCell } from '../../lib/shiftSave'
-import { scheduleWarnings, warningLine } from '../../lib/dayPlan'
+import { scheduleWarnings, warningLine, crewConflicts, conflictKey } from '../../lib/dayPlan'
 import { useRealtimeInvalidate } from '../../hooks/useRealtime'
 import { navKey, navTarget, type NavDir } from '../../lib/weekNav'
 
@@ -308,18 +308,9 @@ export default function WeekTable() {
     return crewDayCounts(view.shifts, members ?? [], (id) => !!isBoxCar.get(id))
   }, [allShifts, members, cars, weekStart])
 
-  // Ütközés: ugyanaz az ember ugyanazon a MUNKANAPON (este + másnap reggel) több AUTÓRA beosztva
-  // (ugyanannak az autónak az éjszakai és a reggeli köre nem ütközés — egy ember viszi mindkettőt)
-  const dupSet = useMemo(() => {
-    const carsOf = new Map<string, Set<string>>()
-    for (const s of allShifts ?? []) for (const uid of [s.driver_id, s.loader_id, s.trainee_id]) {
-      if (!uid) continue
-      const k = `${s.work_date}|${uid}`
-      if (!carsOf.has(k)) carsOf.set(k, new Set())
-      carsOf.get(k)!.add(s.car_id)
-    }
-    return new Set([...carsOf.entries()].filter(([, cs]) => cs.size > 1).map(([k]) => k))
-  }, [allShifts])
+  // Ütközés: ugyanaz az ember EGYSZERRE több autón — ugyanabban a körben, vagy XL nappal + Box reggeli kör ugyanazon
+  // a napon. Az éjszakai és a másnap reggeli kör között lehet autót váltani, az nem ütközés (lásd crewConflicts).
+  const dupSet = useMemo(() => new Set(crewConflicts(allShifts ?? []).keys()), [allShifts])
 
   // A beírt név AZONNAL megjelenik a táblában (lásd az `overlay` réteget), a mentés a háttérben megy — korábban a szerver
   // olvasása, írása és a hét újratöltése mind a név megjelenése ELŐTT futott le, lassú neten másodpercekig üres maradt a mező.
@@ -763,7 +754,7 @@ export default function WeekTable() {
                                 )}
                                 {fields.map((field, fi) => {
                                   const val = s?.[field] ?? ''
-                                  const dup = !!val && dupSet.has(`${slot.wd}|${val}`)
+                                  const dup = !!val && dupSet.has(conflictKey(slot.wd, slot.kind === 'night' ? 'night' : 'day', val))
                                   return (
                                     <div key={field} style={{ marginBottom: fi < fields.length - 1 ? 3 : 0 }}>
                                       <PersonPicker
@@ -774,7 +765,7 @@ export default function WeekTable() {
                                         placeholder={blocked ? 'másnap XL-ben megy' : FIELD_PH[field]}
                                         disabled={locked || blocked}
                                         danger={dup}
-                                        title={blocked ? 'Másnapra XL páros van beírva erre az autóra — ezen az estén nem indulhat éjszakai körre' : dup ? 'Ütközés: ugyanabban a műszakban másik autóra is be van osztva!' : FIELD_LABEL[field]}
+                                        title={blocked ? 'Másnapra XL páros van beírva erre az autóra — ezen az estén nem indulhat éjszakai körre' : dup ? 'Ütközés: ugyanabban az időben másik autóra is be van osztva!' : FIELD_LABEL[field]}
                                         onChange={(id) => editSlot(carId, slot, field, id)}
                                         inputData={{ 'data-wk': navKey(carId, di, si + 1, field) }}
                                         onNav={(dir) => handleNav(navKey(carId, di, si + 1, field), dir)}
@@ -868,7 +859,7 @@ export default function WeekTable() {
           ))}
         </select>
         <div className="tiny muted">
-          A cella azonnal mentődik. Piros keret = az ember ugyanabban a műszakban másik autóra is be van osztva.
+          A cella azonnal mentődik. Piros keret = az ember ugyanabban az időben másik autóra is be van osztva (az éjszakai és a másnap reggeli kör között lehet autót váltani, az nem hiba).
           <strong> Box-autónál</strong> minden napnak két helye van: <strong>Reggeli</strong> ({MORNING_START}) és <strong>Éjszakai</strong> (este {NIGHT_START} körül indul).
           Elég az <strong>éjszakaira</strong> beírni az embert: a <strong>másnap reggeli</strong> kört magától ő kapja (a betanulójával és a szokásos járat-párral együtt) — a kis nyíl jelzi, hogy a két kör össze van kötve.
           Ha a reggelit más viszi, írd át a reggeli mezőt; ha valaki csak egy kört visz, a másik mezőt ürítsd ki vagy írj bele mást.

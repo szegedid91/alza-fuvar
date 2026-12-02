@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { scheduleWarnings, scheduleMessage, warningLine, pickBoxCar, usualXlCars, dayNameOf, type PlanShift } from './dayPlan'
+import { scheduleWarnings, scheduleMessage, warningLine, pickBoxCar, usualXlCars, dayNameOf, crewConflicts, type PlanShift } from './dayPlan'
 
 const routes = [
   { id: 'R', code: 'R', active: true, is_relief: false, sort_order: 1 },
@@ -34,6 +34,17 @@ describe('scheduleWarnings — mire kell ránézni a beosztásban', () => {
     expect(w.map((x) => x.kind).sort()).toEqual(['dup', 'no-route'])
     expect(w.find((x) => x.kind === 'dup')!.text).toBe('Dömsödi Dávid egyszerre 2 autón szerepel (B1, B2)')
     expect(warningLine(w.find((x) => x.kind === 'no-route')!)).toBe('kedd este: Dömsödi Dávid: nincs járat megadva')
+  })
+  it('ütközés csak az, ami időben fedi egymást: az éjszakai és a másnap reggeli kör között lehet autót váltani', () => {
+    // vasárnap este az egyik autóval, hétfő reggel a másikkal → NEM ütközés
+    expect(scheduleWarnings([box('b1', 1, 'a', 'R'), box('b2', 2, 'a', 'G'), box('b3', 1, 'b', 'G'), box('b3', 2, 'b', 'R'), box('b4', 1, 'c', 'I'), box('b4', 2, 'c', 'I')], o)).toEqual([])
+    expect(crewConflicts([box('b1', 1, 'a', 'R'), box('b2', 2, 'a', 'G')]).size).toBe(0)
+    // ugyanabban a körben két autón → ütközés (az éjszakai az indulás estéjére szól)
+    const night = scheduleWarnings([box('b1', 1, 'a', 'R'), box('b2', 1, 'a', 'G')], o).find((x) => x.kind === 'dup')!
+    expect(warningLine(night)).toBe('kedd este: Dömsödi Dávid egyszerre 2 autón szerepel (B1, B2)')
+    // XL nappal + Box reggeli kör ugyanazon a napon → ütközés; XL + az előző esti éjszakai kör → nem
+    expect([...crewConflicts([xl('xl1', 'a', 'f'), box('b1', 2, 'a', 'R')]).keys()]).toEqual([`${D}|day|a`])
+    expect(crewConflicts([xl('xl1', 'a', 'f'), box('b1', 1, 'a', 'R')]).size).toBe(0)
   })
   it('XL páros hiányosan', () => {
     const w = scheduleWarnings([xl('xl1', 'm', null), xl('xl2', null, 'f'), xl('egy', 'a', null)], o)

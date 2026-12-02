@@ -18,7 +18,7 @@ import { toast } from '../../lib/toast'
 import { linkedMorningEdit, nextShiftValues, routePairs, type ShiftField, type ShiftPeople } from '../../lib/shiftCell'
 import { saveShiftCell, shiftSaveError } from '../../lib/shiftSave'
 import { NIGHT_START, MORNING_START } from '../../lib/payroll'
-import { dayNameOf, pickBoxCar, scheduleMessage, scheduleWarnings, sortRoutes, usualXlCars, warningLine, type PlanShift } from '../../lib/dayPlan'
+import { conflictKey, crewConflicts, dayNameOf, pickBoxCar, scheduleMessage, scheduleWarnings, sortRoutes, usualXlCars, warningLine, type PlanShift, type TimeBand } from '../../lib/dayPlan'
 
 // ---- NAPI NÉZET: egy beosztás-nap, ahogy a csoportba is kimegy („Beosztás 12.02”) ----
 // Fent az XL párosok (aznap dolgoznak), alatta a Box-műszak JÁRAT szerint: az éjszakai kör az előző este indul,
@@ -116,16 +116,8 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
   }, [recent, dayRows, addedXl, carById, day])
   const xlRow = (carId: string) => dayRows.find((s) => s.car_id === carId && !s.is_box && (s.round ?? 1) === 1)
 
-  // Ugyanaz az ember több autón a műszakban → piros keret
-  const dup = useMemo(() => {
-    const carsOf = new Map<string, Set<string>>()
-    for (const s of dayRows) for (const uid of [s.driver_id, s.loader_id, s.trainee_id]) {
-      if (!uid) continue
-      if (!carsOf.has(uid)) carsOf.set(uid, new Set())
-      carsOf.get(uid)!.add(s.car_id)
-    }
-    return new Set([...carsOf].filter(([, cs]) => cs.size > 1).map(([uid]) => uid))
-  }, [dayRows])
+  // Ugyanaz az ember EGYSZERRE több autón → piros keret (az éjszakai és a reggeli kör között lehet autót váltani)
+  const dup = useMemo(() => new Set(crewConflicts(dayRows).keys()), [dayRows])
   // A körben más autónál már kiosztott járatok
   const takenBy = (round: number, exceptCar: string | null) => new Map(dayRows.filter((s) => s.is_box && (s.round ?? 1) === round && s.route_id && s.car_id !== exceptCar).map((s) => [s.route_id!, plateOf(s.car_id)]))
 
@@ -216,12 +208,15 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
       </select>
     )
   }
-  const picker = (value: string | null | undefined, placeholder: string, disabled: boolean, onChange: (id: string) => void) => (
+  const picker = (value: string | null | undefined, placeholder: string, disabled: boolean, onChange: (id: string) => void, band: TimeBand = 'day') => {
+    const clash = !!value && dup.has(conflictKey(day, band, value))
+    return (
     <PersonPicker value={value ?? ''} options={memberOptions} placeholder={placeholder} disabled={disabled}
-      danger={!!value && dup.has(value)} title={value && dup.has(value) ? 'Ütközés: ebben a műszakban másik autón is szerepel!' : placeholder}
+      danger={clash} title={clash ? 'Ütközés: ugyanabban az időben másik autón is szerepel!' : placeholder}
       fallbackLabel={value && members && !nameMap.has(value) ? 'Ismeretlen — letiltva' : undefined}
       onChange={onChange} />
-  )
+    )
+  }
 
   const isTomorrow = day === addDays(today, 1), isToday = day === today
   const anyTrainee = dayRows.some((s) => !!s.trainee_id)
@@ -296,7 +291,7 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
               <div className="dp-fields">
                 <div className="dp-line">
                   <label title="Éjszakai kör"><Icon name="moon" size={14} /><span className="dp-lbl">Éjszakai</span></label>
-                  {picker(n?.driver_id, 'Éjszakára', b, (id) => void editNight(row, 'driver_id', id))}
+                  {picker(n?.driver_id, 'Éjszakára', b, (id) => void editNight(row, 'driver_id', id), 'night')}
                   {routeSelect(n?.route_id ?? (n ? null : row.slotRoute), 1, row.carId, b || !n, (v) => void editNight(row, 'route_id', v), 'Éjszakai járat')}
                 </div>
                 <div className="dp-line">
@@ -307,7 +302,7 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
                 {(showTrainee || trainee) && (n || m) && (
                   <div className="dp-line">
                     <label title="Betanuló"><Icon name="user" size={14} /><span className="dp-lbl">Betanuló</span></label>
-                    {picker(trainee, 'Betanuló', b, (id) => void editTrainee(row, id))}
+                    {picker(trainee, 'Betanuló', b, (id) => void editTrainee(row, id), n ? 'night' : 'day')}
                     <span />
                   </div>
                 )}

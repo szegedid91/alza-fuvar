@@ -24,6 +24,25 @@ const people = (s: PlanShift) => [s.driver_id, s.loader_id, s.trainee_id].filter
 export const sortRoutes = <T extends PlanRoute>(routes: T[]): T[] =>
   [...routes].sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999) || a.code.localeCompare(b.code, 'hu'))
 
+// ---- Ütközés: ugyanaz az ember EGYSZERRE két autón ----
+// Két beosztás akkor ütközik, ha időben fedik egymást:
+//  - 'night': a Box éjszakai köre (előző este indul);
+//  - 'day':   a Box reggeli köre ÉS az XL nappal (a reggeli kör belelóg az XL napjába).
+// Az éjszakai és a másnap reggeli kör NEM ütközik egymással: a két kör között lehet autót váltani.
+export type TimeBand = 'night' | 'day'
+export const timeBand = (s: PlanShift): TimeBand => (isNight(s) ? 'night' : 'day')
+// kulcs: `${munkanap}|${sáv}|${ember}` → az érintett autók (csak ahol egynél több van)
+export function crewConflicts(shifts: PlanShift[]): Map<string, Set<string>> {
+  const carsOf = new Map<string, Set<string>>()
+  for (const s of shifts) for (const uid of people(s)) {
+    const k = `${s.work_date}|${timeBand(s)}|${uid}`
+    if (!carsOf.has(k)) carsOf.set(k, new Set())
+    carsOf.get(k)!.add(s.car_id)
+  }
+  return new Map([...carsOf].filter(([, cs]) => cs.size > 1))
+}
+export const conflictKey = (workDate: string, band: TimeBand, userId: string) => `${workDate}|${band}|${userId}`
+
 // ---- Figyelmeztetések ----
 // day: a NAPTÁRI nap, amire a figyelmeztetés vonatkozik (az éjszakai körnél az indulás estéje);
 // part: napszak a Box-köröknél. A szöveg napszakkal együtt, nap nélkül áll (a napot a megjelenítő írja ki).
@@ -43,11 +62,11 @@ export function scheduleWarnings(shifts: PlanShift[], o: {
   const required = sortRoutes(o.routes.filter((r) => r.active && !r.is_relief))
   for (const [d, rows] of [...byDay].sort(([a], [b]) => a.localeCompare(b))) {
     const eve = addDays(d, -1)
-    // ugyanaz az ember több autón ugyanabban a műszakban
-    const carsOf = new Map<string, Set<string>>()
-    for (const s of rows) for (const uid of people(s)) { if (!carsOf.has(uid)) carsOf.set(uid, new Set()); carsOf.get(uid)!.add(s.car_id) }
-    for (const [uid, cs] of carsOf) if (cs.size > 1) {
-      out.push({ kind: 'dup', shiftDay: d, day: d, part: '', text: `${o.nameOf(uid)} egyszerre ${cs.size} autón szerepel (${[...cs].map(o.plateOf).sort().join(', ')})` })
+    // ugyanaz az ember EGYSZERRE több autón (az éjszakai és a másnap reggeli kör között lehet autót váltani — az nem ütközés)
+    for (const [k, cs] of crewConflicts(rows)) {
+      const [, band, uid] = k.split('|')
+      const night = band === 'night'
+      out.push({ kind: 'dup', shiftDay: d, day: night ? eve : d, part: night ? 'este' : '', text: `${o.nameOf(uid)} egyszerre ${cs.size} autón szerepel (${[...cs].map(o.plateOf).sort().join(', ')})` })
     }
     // Box-kör emberrel, de járat nélkül
     for (const s of rows) {
