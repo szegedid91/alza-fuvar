@@ -138,6 +138,10 @@ describe('DayPlan — napi beosztás járatonként', () => {
     await settle()
     expect(saved('b1', 1)).toBeUndefined()
     expect(saved('b1', 2)).toBeUndefined()
+    // az XL sor törlése ugyanúgy, a sor alján
+    await act(async () => { host.querySelector('.dp-row:not(.box)')!.querySelector<HTMLButtonElement>('button[data-confirm]')!.click() })
+    await settle()
+    expect(db.shifts.find((r) => r.work_date === D && r.car_id === 'x1')).toBeUndefined()
   })
 
   it('a kézzel hozzáadott üres sor és az üres XL autó levehető a listáról', async () => {
@@ -145,13 +149,14 @@ describe('DayPlan — napi beosztás járatonként', () => {
     await mount()
     const click = (el: Element | null | undefined) => act(async () => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     const button = (text: string) => [...host.querySelectorAll('button')].find((b) => (b.textContent ?? '').includes(text))
+    const inRow = (r: Element, text: string) => [...r.querySelectorAll('button')].find((x) => (x.textContent ?? '').includes(text))
     await click(button('Még egy sor'))
     expect(badges()).toEqual(['R', 'G', '–'])
-    await click(button('sor levétele'))
+    await click(inRow(boxRows()[2], 'sor levétele'))
     expect(badges()).toEqual(['R', 'G'])
-    // a szokásos (üres) XL autó levétele
+    // a szokásos (üres) XL autó levétele — ugyanott, a sor alján
     expect(host.querySelectorAll('.dp-plate').length).toBe(1)
-    await click(host.querySelector('.dp-x'))
+    await click(inRow(host.querySelector('.dp-row:not(.box)')!, 'sor levétele'))
     expect(host.querySelectorAll('.dp-plate').length).toBe(0)
     expect(db.shifts.length).toBe(1) // adat nem változott
   })

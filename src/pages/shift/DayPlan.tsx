@@ -190,6 +190,12 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
     const { error } = await supabase.from('shifts').delete().in('id', ids)
     if (error) throw error
   })
+  const removeXl = (carId: string) => run(`xl-${carId}`, async () => {
+    const ids = dayRows.filter((x) => x.car_id === carId && !x.is_box).map((x) => x.id)
+    if (ids.length === 0) return
+    const { error } = await supabase.from('shifts').delete().in('id', ids)
+    if (error) throw error
+  })
   const editXl = (carId: string, field: ShiftField, value: string) => run(`xl-${carId}`, () => save(carId, 1, field, value, undefined, false))
 
   async function copyMessage() {
@@ -259,14 +265,17 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
           const crew = isMixed(carId) ? 2 : crewOf(carId)
           return (
             <div key={carId} className="dp-row" style={{ opacity: b ? 0.6 : 1 }}>
-              <div className="dp-plate">
-                {plateOf(carId)}
-                {!s && <button type="button" className="dp-x" title="Autó levétele a listáról (üres sor)" aria-label={`${plateOf(carId)} levétele a listáról`} onClick={() => hideXl(carId)}><Icon name="x" size={13} />levétel</button>}
-              </div>
+              <div className="dp-plate">{plateOf(carId)}</div>
               <div className="dp-fields">
                 {picker(s?.driver_id, 'Sofőr', b, (id) => void editXl(carId, 'driver_id', id))}
                 {(crew === 2 || s?.loader_id) && picker(s?.loader_id, 'Rakodó', b, (id) => void editXl(carId, 'loader_id', id))}
                 {(showTrainee || s?.trainee_id) && picker(s?.trainee_id, 'Betanuló', b, (id) => void editXl(carId, 'trainee_id', id))}
+                {/* a törlés ugyanott van, mint a Box-soroknál: a sor alján, jobbra */}
+                <div className="dp-foot" style={{ justifyContent: 'flex-end' }}>
+                  {s
+                    ? <ConfirmButton className="link-btn tiny" confirmLabel="Biztos? Sor törlése" disabled={b} onConfirm={() => void removeXl(carId)}>sor törlése</ConfirmButton>
+                    : <button type="button" className="link-btn tiny" title="Üres sor levétele a listáról" onClick={() => hideXl(carId)}>sor levétele</button>}
+                </div>
               </div>
             </div>
           )
