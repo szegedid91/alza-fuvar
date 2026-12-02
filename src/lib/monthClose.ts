@@ -19,10 +19,15 @@ export function monthCloseChecks(a: {
   plateOf: (carId: string) => string
   rows: CloseRow[]
   fmt?: (n: number) => string
+  // miből számol a „megkeresett” összeg (pl. 'becsekkolás' / 'beosztás') — kiírjuk, mert a kettő nagyon eltérhet
+  basisLabel?: string
 }): CloseGroup[] {
   const fmt = a.fmt ?? ((n: number) => `${Math.round(n)} Ft`)
   const inMonth = (d: string) => d.slice(0, 7) === a.ym
+  // időrendben: nap, azon belül reggel → este
+  const partRank = { '': 0, reggel: 1, este: 2 } as const
   const w = scheduleWarnings(a.shifts, { routes: [], nameOf: a.nameOf, plateOf: a.plateOf, crewOf: () => 1 }).filter((x) => inMonth(x.day))
+    .sort((x, y) => x.day.localeCompare(y.day) || partRank[x.part] - partRank[y.part] || x.text.localeCompare(y.text, 'hu'))
   const line = (x: (typeof w)[number]) => `${dm(x.day)} ${dayNameOf(x.day)}${x.part ? ` ${x.part}` : ''} — ${x.text}`
   const groups: CloseGroup[] = []
   const noRoute = w.filter((x) => x.kind === 'no-route').map(line)
@@ -31,7 +36,7 @@ export function monthCloseChecks(a: {
   if (dup.length) groups.push({ title: `Duplán beosztott ember (${dup.length})`, lines: dup })
   const over = a.rows.filter((r) => r.advances > r.base - r.deductions && r.advances > 0)
     .map((r) => `${r.name} — előleg ${fmt(r.advances)}, megkeresett ${fmt(r.base - r.deductions)} (többlet ${fmt(r.advances - (r.base - r.deductions))})`)
-  if (over.length) groups.push({ title: `Több előleg, mint amennyit megkeresett (${over.length})`, lines: over })
+  if (over.length) groups.push({ title: `Több előleg, mint amennyit megkeresett (${over.length})${a.basisLabel ? ` — ${a.basisLabel} szerint számolva` : ''}`, lines: over })
   if (a.today.slice(0, 7) === a.ym) {
     const [y, m] = a.ym.split('-').map(Number)
     const left = new Date(y, m, 0).getDate() - Number(a.today.slice(8, 10))

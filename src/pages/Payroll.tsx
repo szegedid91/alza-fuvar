@@ -279,11 +279,11 @@ export default function Payroll() {
       out[w.id] = monthCloseChecks({
         ym, today, shifts: data.closeShifts.filter((x) => x.workspace_id === w.id),
         nameOf: (id) => data.names[id] ?? 'Ismeretlen', plateOf: (id) => data.plates[id] ?? '?',
-        rows: data.rows.filter((r) => r.workspaceId === w.id), fmt: formatHuf,
+        rows: data.rows.filter((r) => r.workspaceId === w.id), fmt: formatHuf, basisLabel: basis === 'schedule' ? 'beosztás' : 'becsekkolás',
       })
     }
     return out
-  }, [data, ym, today])
+  }, [data, ym, today, basis])
   const shownRows = (data?.rows ?? []).filter((r) => (words.length ? matches(r) : !onlyWorked || relevant(r)))
   const workedCount = (data?.rows ?? []).filter(relevant).length
   const totals = (data?.rows ?? []).reduce(

@@ -27,4 +27,16 @@ describe('monthCloseChecks — mit nézz meg zárás előtt', () => {
     const g = monthCloseChecks({ ...base, ym: '2026-12', shifts: [] })
     expect(g).toEqual([{ title: 'A hónap még tart', lines: ['Még 29 nap van hátra — zárás után a hátralévő napok beosztása és előlege sem rögzíthető.'] }])
   })
+  it('a sorok időrendben állnak (nap, azon belül reggel, este), és kiírja, miből számol a megkeresett', () => {
+    const g = monthCloseChecks({
+      ...base, basisLabel: 'becsekkolás',
+      shifts: [box('c1', '2026-11-15', 2, 'a', null), box('c2', '2026-11-15', 1, 'b', null), box('c2', '2026-11-15', 2, 'b', null), box('c1', '2026-11-15', 1, 'a', null)],
+      rows: [{ name: 'Anna', base: 0, advances: 50000, deductions: 0 }],
+    })
+    expect(g[0].lines).toEqual([
+      '11.14. szombat este — Anna: nincs járat megadva', '11.14. szombat este — Bela: nincs járat megadva',
+      '11.15. vasárnap reggel — Anna: nincs járat megadva', '11.15. vasárnap reggel — Bela: nincs járat megadva',
+    ])
+    expect(g[1].title).toBe('Több előleg, mint amennyit megkeresett (1) — becsekkolás szerint számolva')
+  })
 })
