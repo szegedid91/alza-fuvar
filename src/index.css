@@ -724,17 +724,29 @@ input[type='date'].input {
 .dp-head .icon { color: var(--primary); }
 .dp-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
 .dp-row.box { grid-template-columns: 36px minmax(0, 1fr); }
-.dp-plate { font-weight: 800; font-size: 13px; padding-top: 10px; overflow-wrap: anywhere; }
+.dp-plate { font-weight: 800; font-size: 12px; padding-top: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dp-badge { width: 36px; height: 36px; border-radius: 10px; background: var(--primary-ghost); color: var(--primary); font-weight: 800; font-size: 16px; display: flex; align-items: center; justify-content: center; }
 .dp-fields { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.dp-line { display: grid; grid-template-columns: 76px minmax(0, 1fr) 62px; gap: 6px; align-items: center; }
+.dp-line { display: grid; grid-template-columns: 78px minmax(0, 1fr) 72px; gap: 6px; align-items: center; }
 .dp-line label { font-size: 12px; font-weight: 700; color: var(--text-dim); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .dp-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); }
-.select.dp-route { min-height: 38px; padding: 4px 18px 4px 8px; font-weight: 800; font-size: 14px; }
-.select.dp-car { min-height: 28px; height: 28px; padding: 0 20px 0 8px; font-size: 12px; width: auto; border-radius: 8px; }
+.select.dp-route { min-height: 38px; padding: 4px 2px 4px 10px; font-weight: 800; font-size: 15px; }
+.select.dp-car { min-height: 30px; height: 30px; padding: 0 4px 0 8px; font-size: 12px; width: 112px; border-radius: 8px; }
+.dp-foot { gap: 12px; }
+.dp-foot .link-btn { width: auto; white-space: nowrap; }
+/* a név-mezőben a hosszú név is minél jobban kiférjen */
+.dp-fields input { padding-left: 10px; padding-right: 30px; }
 .select.dp-add { max-width: 320px; }
 .dp-msg { font-family: inherit; font-size: 13px; line-height: 1.45; resize: vertical; }
-@media (max-width: 420px) { .dp-line { grid-template-columns: 64px minmax(0, 1fr) 56px; } .dp-row { grid-template-columns: 64px minmax(0, 1fr); } }
+/* keskeny telefonon a sor felirata helyett csak az ikon (hold / nap) látszik — a név-mező kapja a helyet */
+@media (max-width: 420px) {
+  .dp-line { grid-template-columns: 18px minmax(0, 1fr) 60px; }
+  .dp-lbl, .dp-line label .wk-slot-link { display: none; }
+  .dp-row { padding: 8px; gap: 8px; }
+  .dp-row.box { grid-template-columns: 28px minmax(0, 1fr); }
+  .dp-badge { width: 28px; height: 28px; font-size: 14px; border-radius: 8px; margin-top: 5px; }
+  .select.dp-route { padding-left: 8px; }
+}
 
 /* Vezetői kezdőlap: összecsukható csempe-csoport és a „Ma” kártya */
 .hub-toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; margin-bottom: 8px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }

@@ -295,18 +295,18 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
               <div className="dp-badge" title="Az éjszakai kör járata">{nightCode ?? '–'}</div>
               <div className="dp-fields">
                 <div className="dp-line">
-                  <label><Icon name="moon" size={13} />Éjszakai</label>
-                  {picker(n?.driver_id, 'Ki viszi?', b, (id) => void editNight(row, 'driver_id', id))}
+                  <label title="Éjszakai kör"><Icon name="moon" size={14} /><span className="dp-lbl">Éjszakai</span></label>
+                  {picker(n?.driver_id, 'Éjszakára', b, (id) => void editNight(row, 'driver_id', id))}
                   {routeSelect(n?.route_id ?? (n ? null : row.slotRoute), 1, row.carId, b || !n, (v) => void editNight(row, 'route_id', v), 'Éjszakai járat')}
                 </div>
                 <div className="dp-line">
-                  <label><Icon name="sun" size={13} />Reggeli{linked && <Icon name="arrow-left" size={12} className="wk-slot-link" />}</label>
-                  {picker(m?.driver_id, n?.driver_id ? 'Nem viszi reggel' : 'Ki viszi?', b, (id) => void editMorning(row, 'driver_id', id))}
+                  <label title={linked ? 'Reggeli kör — az éjszakai kör embere viszi tovább' : 'Reggeli kör'}><Icon name="sun" size={14} /><span className="dp-lbl">Reggeli</span>{linked && <Icon name="arrow-left" size={12} className="wk-slot-link" />}</label>
+                  {picker(m?.driver_id, 'Reggelre', b, (id) => void editMorning(row, 'driver_id', id))}
                   {routeSelect(m?.route_id, 2, row.carId, b || !m, (v) => void editMorning(row, 'route_id', v), 'Reggeli járat')}
                 </div>
                 {(showTrainee || trainee) && (n || m) && (
                   <div className="dp-line">
-                    <label><Icon name="user" size={13} />Betanuló</label>
+                    <label title="Betanuló"><Icon name="user" size={14} /><span className="dp-lbl">Betanuló</span></label>
                     {picker(trainee, 'Betanuló', b, (id) => void editTrainee(row, id))}
                     <span />
                   </div>

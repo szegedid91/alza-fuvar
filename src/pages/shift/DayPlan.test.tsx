@@ -79,7 +79,7 @@ const row = (car_id: string, work_date: string, round: number, driver_id: string
 const saved = (car: string, round: number) => db.shifts.find((r) => r.work_date === D && r.car_id === car && r.round === round)
 const boxRows = () => [...host.querySelectorAll('.dp-row.box')]
 const badges = () => boxRows().map((r) => r.querySelector('.dp-badge')?.textContent)
-const nightOf = (i: number) => boxRows()[i].querySelector<HTMLSelectElement>('select[data-ph="Ki viszi?"]')!
+const nightOf = (i: number) => boxRows()[i].querySelector<HTMLSelectElement>('select[data-ph="Éjszakára"]')!
 const message = () => host.querySelector<HTMLTextAreaElement>('textarea.dp-msg')?.value ?? ''
 
 async function mount() {
