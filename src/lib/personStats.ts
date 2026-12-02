@@ -67,7 +67,7 @@ export function buildMonthRows(a: {
     const box = (d.box ?? 0) + (d.box2 ?? 0) + (d.boxTrainee ?? 0)
     r.days++
     if (d.driver != null || d.loader != null || d.trainee != null) r.xlDays++
-    if (d.box != null || d.boxTrainee != null) r.boxDays++
+    if (d.box != null || d.box2 != null || d.boxTrainee != null) r.boxDays++
     if (d.trainee != null || d.boxTrainee != null) r.traineeDays++
     if (d.xlBonus != null) { r.bonusDays++; r.bonusPay += d.xlBonus }
     r.xlPay += xl; r.boxPay += box; r.base += d.rate

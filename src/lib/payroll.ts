@@ -1,5 +1,6 @@
 // Hónap-tartomány segédek + bérszámítás típusok
 import { todayISO } from './labels'
+import { addDays } from './calendar'
 
 export function monthRange(ym: string): { start: string; endExclusive: string; startISO: string; endISO: string } {
   // ym = 'YYYY-MM'
@@ -91,7 +92,11 @@ export function sumAdvances(rows: { type: string; amount: number | string; work_
 // is megkapja a fix összeget (0 összeg = nincs sikerdíj)
 export interface RateSet { driver: number; loader: number; trainee: number; box: number; boxTrainee: number; box2: number; xlBonusOver?: number; xlBonus?: number }
 // xlSuccess: az XL autó aznapi sikeres címeinek száma (null / hiányzik = nincs adat)
-export interface DayComp { xlDriver: boolean; xlLoader: boolean; boxR1: boolean; boxR2: boolean; xlTrainee: boolean; boxTrainee: boolean; xlSuccess?: number | null }
+// boxR1 / boxR2: volt-e aznap éjszakai (1.) / reggeli (2.) Box-köre.
+// boxFirst / boxSecond: hány kör megy ALAPDÍJON, és hány a MÁSODIK kör díján. Csak az elszámolási nézetből
+// (accountingView) jön; a „második” az, amit valaki ugyanabban a műszakban az éjszakai kör UTÁN visz (a reggeli).
+// Ha hiányzik (nyers beosztásból számolva), a régi szabály él: aznap mindkét kör = alapdíj + második kör díja.
+export interface DayComp { xlDriver: boolean; xlLoader: boolean; boxR1: boolean; boxR2: boolean; xlTrainee: boolean; boxTrainee: boolean; xlSuccess?: number | null; boxFirst?: number; boxSecond?: number }
 export interface DayPay {
   rate: number
   role: PayRole
@@ -102,6 +107,9 @@ export interface DayPay {
   loader: number | null
   box: number | null
   box2: number | null
+  // hány kör ment alapdíjon / a második kör díján (0, ha egy sem)
+  boxUnits: number
+  box2Units: number
   trainee: number | null
   boxTrainee: number | null
   // XL sikerdíj aznap (null = nem járt)
@@ -119,6 +127,8 @@ export interface ShiftLike {
   car?: unknown
   // az XL sikerdíjhoz: melyik autón volt (a sikeres címek száma autónként és naponként van meg)
   car_id?: string | null
+  // elszámolási nézet: a Box-sofőr köre a műszak MÁSODIK köre-e (true = a második kör díja jár érte)
+  second?: boolean | null
 }
 
 // Egy XL autó egy napi sikeres címeinek száma
@@ -139,7 +149,15 @@ export function buildDayComps(shifts: ShiftLike[], xlResults: XlResultLike[] = [
   for (const s of shifts) {
     // a sorra mentett jelölés dönt; az autó MAI kategóriája csak tartalék (régi, jelölés nélküli adat)
     const isBox = s.is_box ?? !!(s.car as { category: { box_sheet: boolean } | null } | null)?.category?.box_sheet
-    if (s.driver_id) { const c = compOf(s.driver_id, s.work_date); if (isBox) { if ((s.round ?? 1) === 2) c.boxR2 = true; else c.boxR1 = true } else c.xlDriver = true }
+    if (s.driver_id) {
+      const c = compOf(s.driver_id, s.work_date)
+      if (!isBox) c.xlDriver = true
+      else {
+        if ((s.round ?? 1) === 2) c.boxR2 = true; else c.boxR1 = true
+        if (s.second === true) c.boxSecond = (c.boxSecond ?? 0) + 1
+        else if (s.second === false) c.boxFirst = (c.boxFirst ?? 0) + 1
+      }
+    }
     if (s.loader_id) compOf(s.loader_id, s.work_date).xlLoader = true
     // XL sikerdíj: az autó aznapi sikeres címei a sofőrhöz és a rakodóhoz is odakerülnek (betanulóhoz nem)
     const success = !isBox && s.car_id ? successOf.get(`${s.car_id}|${s.work_date}`) : undefined
@@ -154,7 +172,7 @@ export function buildDayComps(shifts: ShiftLike[], xlResults: XlResultLike[] = [
 }
 
 export function payForDay(c: DayComp | undefined, r: RateSet | undefined): DayPay {
-  const out: DayPay = { rate: 0, role: 'loader', label: '', driver: null, loader: null, box: null, box2: null, trainee: null, boxTrainee: null, xlBonus: null }
+  const out: DayPay = { rate: 0, role: 'loader', label: '', driver: null, loader: null, box: null, box2: null, boxUnits: 0, box2Units: 0, trainee: null, boxTrainee: null, xlBonus: null }
   const parts: string[] = []
   if (c?.xlDriver) { out.driver = r?.driver ?? 0; out.rate += out.driver; parts.push('XL sofőr'); out.role = 'driver' }
   else if (c?.xlLoader) { out.loader = r?.loader ?? 0; out.rate += out.loader; parts.push('XL rakodó'); out.role = 'loader' }
@@ -165,11 +183,15 @@ export function payForDay(c: DayComp | undefined, r: RateSet | undefined): DayPa
     parts.push(`sikerdíj (${c.xlSuccess} cím)`)
   }
   if (c?.boxR1 || c?.boxR2) {
-    // Box-nap díja jár, ha bármelyik kört vitte; a 2. kör díja RÁADÁS, ha aznap mindkét kört vitte
-    out.box = r?.box ?? 0
-    out.rate += out.box
-    if (c.boxR1 && c.boxR2) { out.box2 = r?.box2 ?? 0; out.rate += out.box2; out.rounds = 2 }
-    parts.push(c.boxR1 && c.boxR2 ? 'Box sofőr (2 kör)' : c.boxR2 ? 'Box sofőr (2. kör)' : 'Box sofőr (1. kör)')
+    // Box-nap díja jár, ha aznap bármelyik kört vitte; a 2. kör díja RÁADÁS, ha UGYANAZON A NAPTÁRI NAPON két kört vitt
+    // (a reggelit és az esti indulású éjszakait — lásd accountingView)
+    const counted = c.boxFirst != null || c.boxSecond != null
+    out.boxUnits = counted ? c.boxFirst ?? 0 : 1
+    out.box2Units = counted ? c.boxSecond ?? 0 : c.boxR1 && c.boxR2 ? 1 : 0
+    if (out.boxUnits > 0) { out.box = out.boxUnits * (r?.box ?? 0); out.rate += out.box }
+    if (out.box2Units > 0) { out.box2 = out.box2Units * (r?.box2 ?? 0); out.rate += out.box2 }
+    if (out.boxUnits + out.box2Units > 1) out.rounds = out.boxUnits + out.box2Units
+    parts.push(c.boxR1 && c.boxR2 ? 'Box sofőr (2 kör)' : c.boxR2 ? 'Box sofőr (reggeli kör)' : 'Box sofőr (éjszakai kör)')
     if (out.role !== 'driver') out.role = 'box'
   }
   if (c?.xlTrainee && !c.xlDriver && !c.xlLoader) { out.trainee = r?.trainee ?? 0; out.rate += out.trainee; parts.push('XL betanuló'); if (parts.length === 1) out.role = 'trainee' }
@@ -302,7 +324,71 @@ export function payrollDays(basis: AdvanceBasis, checkins: CheckinLike[], shifts
   return { paid, future }
 }
 
-// ---- Bér bontása: XL (sofőr, rakodó, betanuló) és AlzaBox (1. kör, 2. kör, Box-betanuló) ----
+// ---- ELSZÁMOLÁSI NÉZET: minden kör a SAJÁT naptári napján ----
+// A beosztásban egy Box-műszak egy „munkanap” (work_date = a reggel napja): az 1. kör az ÉJSZAKAI, ami előző este
+// indul, a 2. kör a REGGELI. Az elszámolás viszont naptári nap szerint megy: a hétfő este induló éjszakai kör
+// HÉTFŐHÖZ tartozik, a kedd reggeli KEDDHEZ — hónapfordulón a kettő más hónapba esik.
+// A bér, az előleg és a havi kimutatások ezért NEM a nyers beosztásból, hanem ebből a nézetből számolnak.
+// A Box-körök szokásos indulása (kiíráshoz): az éjszakai este, a reggeli hajnalban
+export const NIGHT_START = '23:30'
+export const MORNING_START = '5:30'
+const isBoxRow = (s: ShiftLike): boolean => s.is_box ?? !!(s.car as { category: { box_sheet: boolean } | null } | null)?.category?.box_sheet
+// Éjszakai kör-e a sor (Box-sor 1. köre)
+export function isNightRound(s: ShiftLike): boolean { return isBoxRow(s) && (s.round ?? 1) === 1 }
+// A kör naptári napja: az éjszakai az indulás estéje (a munkanap előtti nap), minden más a munkanap
+export function roundDay(s: ShiftLike): string { return isNightRound(s) ? addDays(s.work_date, -1) : s.work_date }
+
+// A lekérdezés tartománya az elszámolási nézethez: a hónap napjai ÉS a következő nap (annak az éjszakai köre
+// még ebbe a hónapba esik). A szűrés: work_date >= start és work_date <= endInclusive.
+export function accountingFetchRange(range: { start: string; endExclusive: string }): { start: string; endInclusive: string } {
+  return { start: range.start, endInclusive: range.endExclusive }
+}
+
+// A nyers beosztás és becsekkolás átírása naptári napokra, a megadott tartományra szűrve.
+//  - Box éjszakai kör: egy nappal korábbra kerül.
+//  - Betanuló: műszakonként EGY betanuló-nap — ha valaki az éjszakai és a reggeli körön is betanul, a reggeli
+//    sorról lekerül (a nap az éjszakaié, vagyis az indulás estéjéé).
+//  - Becsekkolás: egy becsekkolás a műszak MINDEN körét fedezi — az éjszakait az előző napon is. Akinek arra a
+//    munkanapra nincs beosztása, annál a becsekkolás napja marad.
+export function accountingView<S extends ShiftLike, C extends { user_id: string; work_date: string }>(
+  shifts: S[], checkins: C[], range?: { start: string; endExclusive: string },
+): { shifts: (S & { second: boolean | null })[]; checkins: C[] } {
+  const inRange = (d: string) => !range || (d >= range.start && d < range.endExclusive)
+  const nightTrainee = new Set<string>()
+  // sofőr + munkanap, ahol az éjszakai kört is ő vitte → a reggeli köre a műszak MÁSODIK köre
+  const nightDriver = new Set<string>()
+  for (const s of shifts) {
+    if (!isNightRound(s)) continue
+    if (s.trainee_id) nightTrainee.add(`${s.trainee_id}|${s.work_date}`)
+    if (s.driver_id) nightDriver.add(`${s.driver_id}|${s.work_date}`)
+  }
+  const outShifts: (S & { second: boolean | null })[] = []
+  // ember + munkanap → mely naptári napokra esik a munkája (a becsekkolás ezekre a napokra számít)
+  const daysOf = new Map<string, Set<string>>()
+  for (const s of shifts) {
+    const box = isBoxRow(s)
+    const day = roundDay(s)
+    const trainee = box && (s.round ?? 1) === 2 && s.trainee_id && nightTrainee.has(`${s.trainee_id}|${s.work_date}`) ? null : s.trainee_id
+    for (const uid of [s.driver_id, s.loader_id, trainee]) {
+      if (!uid) continue
+      const k = `${uid}|${s.work_date}`
+      if (!daysOf.has(k)) daysOf.set(k, new Set())
+      daysOf.get(k)!.add(day)
+    }
+    if (!inRange(day)) continue
+    const second = box && s.driver_id ? (s.round ?? 1) === 2 && nightDriver.has(`${s.driver_id}|${s.work_date}`) : null
+    outShifts.push({ ...s, work_date: day, trainee_id: trainee, second })
+  }
+  const outCheckins: C[] = []
+  for (const c of checkins) {
+    const days = daysOf.get(`${c.user_id}|${c.work_date}`)
+    if (!days) { if (inRange(c.work_date)) outCheckins.push(c); continue }
+    for (const d of days) if (inRange(d)) outCheckins.push(d === c.work_date ? c : { ...c, work_date: d })
+  }
+  return { shifts: outShifts, checkins: outCheckins }
+}
+
+// ---- Bér bontása: XL (sofőr, rakodó, betanuló) és AlzaBox (napi kör, második kör, Box-betanuló) ----
 type PayParts = Pick<PayrollRow, 'driverPay' | 'loaderPay' | 'traineePay' | 'boxPay' | 'boxRound2Pay' | 'boxTraineePay' | 'xlBonusPay'>
 export const xlPayOf = (r: PayParts): number => r.driverPay + r.loaderPay + r.traineePay + (r.xlBonusPay ?? 0)
 export const boxPayOf = (r: PayParts): number => r.boxPay + r.boxRound2Pay + r.boxTraineePay

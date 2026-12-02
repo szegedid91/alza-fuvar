@@ -10,7 +10,8 @@ import CarTimeline, { type TimelineEntry } from '../components/CarTimeline'
 import { useRoutes } from '../hooks/useRoutes'
 import Icon from '../components/Icon'
 import Skeleton from '../components/Skeleton'
-import { weekLabel } from '../lib/calendar'
+import { weekLabel, addDays } from '../lib/calendar'
+import { isNightRound, NIGHT_START, MORNING_START } from '../lib/payroll'
 import type { Tables } from '../lib/database.types'
 import { errMsg } from '../lib/errors'
 
@@ -74,7 +75,7 @@ export default function MySchedule() {
         .eq('workspace_id', currentWorkspaceId!)
         .or(`driver_id.eq.${profile!.id},loader_id.eq.${profile!.id},trainee_id.eq.${profile!.id}`)
         .gte('work_date', today)
-        .order('work_date')
+        .order('work_date').order('round')
       if (error) throw error
       const rows = data ?? []
       const contacts = await resolveContacts(rows.flatMap((s) => [s.driver_id, s.loader_id, s.trainee_id]))
@@ -267,8 +268,15 @@ export default function MySchedule() {
         </div>
         <div className="stack" style={{ gap: 0 }}>
           {weekDays.map((dISO, i) => {
-            const dayShifts = (weekShifts ?? []).filter((s) => s.work_date === dISO)
+            // időrendben: az előző este induló éjszakai kör, utána a reggeli
+            const dayShifts = (weekShifts ?? []).filter((s) => s.work_date === dISO).sort((a, b) => (a.round ?? 1) - (b.round ?? 1))
             const sh = dayShifts[0]
+            // Box-műszak: mikor indul — az éjszakai kör az ELŐZŐ este, a reggeli hajnalban
+            const night = dayShifts.some((x) => isNightRound(x)), morning = dayShifts.some((x) => x.is_box && x.round === 2)
+            const prevDay = DAY_NAMES[(i + 6) % 7].toLowerCase()
+            const when = night && morning ? `${prevDay} este ${NIGHT_START} – ${DAY_NAMES[i].toLowerCase()} délelőtt`
+              : night ? `${prevDay} este ${NIGHT_START}, csak éjszakai kör`
+              : morning ? `reggel ${MORNING_START}, csak reggeli kör` : null
             const isToday = dISO === today
             const car = sh?.car as unknown as { plate: string; label: string | null; category: { name: string } | null } | null
             const contacts = (sh?._contacts ?? {}) as Record<string, Contact>
@@ -298,12 +306,13 @@ export default function MySchedule() {
                       {partnerId && contacts[partnerId]?.name ? (
                         <span className="muted"> · {contacts[partnerId]!.name}</span>
                       ) : null}
+                      {when && <span className="tiny muted" style={{ display: 'block' }}><Icon name="moon" size={12} style={{ verticalAlign: -2 }} /> {when}</span>}
                     </span>
                   ) : (
                     <span className="small muted">Szabadnap</span>
                   )}
                 </div>
-                {sh && <span className="badge primary">{dailyRoleLabel[myRole]}{dayShifts.length > 1 ? ` · ${dayShifts.map((x) => routeCode(x.route_id) ?? `${x.round}.`).join('+')} járat` : routeCode(sh.route_id) ? ` · ${routeCode(sh.route_id)} járat` : sh.round === 2 ? ' · 2. kör' : ''}</span>}
+                {sh && <span className="badge primary">{dailyRoleLabel[myRole]}{dayShifts.length > 1 ? ` · ${dayShifts.map((x) => routeCode(x.route_id) ?? '–').join(' + ')} járat` : routeCode(sh.route_id) ? ` · ${routeCode(sh.route_id)} járat` : ''}</span>}
               </div>
             )
           })}
@@ -360,6 +369,10 @@ export default function MySchedule() {
         const partnerTel = shownPartnerId ? telHref(contacts[shownPartnerId]?.phone) : null
         const traineeName = s.trainee_id && s.trainee_id !== profile?.id ? contacts[s.trainee_id]?.name ?? 'betanuló' : null
         const myRole = dailyRoleLabel[roleKey]
+        // Box-kör: az éjszakai az indulás ESTÉJÉN szerepel (a munkanap előtti nap), a reggeli a saját napján
+        const nightRow = isNightRound(s)
+        const slotDay = nightRow ? addDays(s.work_date, -1) : s.work_date
+        const alsoMorning = nightRow && (shifts ?? []).some((x) => x.work_date === s.work_date && x.is_box && x.round === 2)
         // Legutóbbi cserekérés ehhez a shifthez
         const swap = (swaps ?? []).find((r) => r.shift_id === s.id)
         return (
@@ -367,13 +380,14 @@ export default function MySchedule() {
             <div className="between">
               <div>
                 <div style={{ fontWeight: 800, fontSize: 16 }}>
-                  {formatDate(s.work_date)}
-                  <span className="muted" style={{ fontWeight: 500, fontSize: 13 }}> · {new Date(`${s.work_date}T12:00:00`).toLocaleDateString('hu-HU', { weekday: 'long' })}</span>
+                  {formatDate(slotDay)}
+                  <span className="muted" style={{ fontWeight: 500, fontSize: 13 }}> · {new Date(`${slotDay}T12:00:00`).toLocaleDateString('hu-HU', { weekday: 'long' })}{s.is_box ? (nightRow ? ` este ${NIGHT_START}` : ` reggel ${MORNING_START}`) : ''}</span>
                 </div>
                 <div className="muted small"><span className="num">{car?.plate ?? '–'}</span>{car?.label ? ` · ${car.label}` : ''}</div>
               </div>
-              <span className="badge primary"><Icon name={iAmDriver ? 'truck' : iAmLoader ? 'package' : 'user'} />{myRole}{routeCode(s.route_id) ? ` · ${routeCode(s.route_id)} járat` : ''}{s.round === 2 ? ' · 2. kör' : ''}</span>
+              <span className="badge primary"><Icon name={iAmDriver ? 'truck' : iAmLoader ? 'package' : 'user'} />{myRole}{routeCode(s.route_id) ? ` · ${routeCode(s.route_id)} járat` : ''}{s.is_box ? (nightRow ? ' · éjszakai' : ' · reggeli') : ''}</span>
             </div>
+            {alsoMorning && <div className="tiny muted"><Icon name="sun" size={12} style={{ verticalAlign: -2 }} /> Utána a reggeli kört is te viszed ({MORNING_START}).</div>}
             {traineeName && <div className="between"><span className="muted small">Betanuló veletek</span><span className="small">{traineeName}</span></div>}
             {/* Társ csak akkor, ha tényleg van (egyfős box-autónál nincs sor) */}
             {shownPartnerId && <div className="between">

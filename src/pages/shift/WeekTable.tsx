@@ -19,7 +19,8 @@ import CrewDaysCard from '../../components/CrewDaysCard'
 import { crewDayCounts } from '../../lib/crewDayCounts'
 import type { Tables } from '../../lib/database.types'
 import { errMsg } from '../../lib/errors'
-import { nextShiftValues, isEmptyShift, type ShiftPeople } from '../../lib/shiftCell'
+import { nextShiftValues, isEmptyShift, linkedMorningEdit, routePairs, type ShiftPeople } from '../../lib/shiftCell'
+import { accountingView, roundDay, NIGHT_START, MORNING_START } from '../../lib/payroll'
 import { useRealtimeInvalidate } from '../../hooks/useRealtime'
 import { navKey, navTarget, type NavDir } from '../../lib/weekNav'
 
@@ -33,6 +34,11 @@ const BLOCK_PAD = 12
 const ROUND_LABEL_H = 11
 const HEAD_H = 36
 type Field = 'driver_id' | 'loader_id' | 'trainee_id'
+// Egy nap cellájának helyei. Box napon KETTŐ van, naptári sorrendben: a REGGELI kör (a munkanap 2. köre) és az
+// este induló ÉJSZAKAI (a KÖVETKEZŐ munkanap 1. köre) — az éjszakai embere viszi tovább a másnap reggelit.
+// XL napon egy hely (a páros); 'legacy': nem Box autón maradt régi 2. körös sor.
+type SlotKind = 'xl' | 'morning' | 'night' | 'legacy'
+interface Slot { kind: SlotKind; wd: string; round: number }
 const FIELD_LABEL: Record<Field, string> = { driver_id: 'Sofőr', loader_id: 'Rakodó', trainee_id: 'Betanuló' }
 const FIELD_PH: Record<Field, string> = { driver_id: '— sofőr —', loader_id: '— rakodó —', trainee_id: '— betanuló —' }
 
@@ -67,7 +73,6 @@ export default function WeekTable() {
   // a vezetők neve után ott a szerepük; azonos névnél a futár kerül előre (a begépelt név első találata ő legyen)
   const memberOptions = useMemo(() => (members ?? []).map((m) => ({ id: m.id, label: memberLabel(m) })).sort((a, b) => a.label.localeCompare(b.label, 'hu')), [members])
   const [error, setError] = useState<string | null>(null)
-  const [busyCell, setBusyCell] = useState<string | null>(null)
   const [copyMsg, setCopyMsg] = useState<string | null>(null)
   // Sor-menü (autó cseréje / kivétele a hétből)
   const [rowMenu, setRowMenu] = useState<{ carId: string; top: number; left: number } | null>(null)
@@ -76,24 +81,38 @@ export default function WeekTable() {
   // Más vezető / másik fül módosítása azonnal látsszon (LOG-07)
   useRealtimeInvalidate(currentWorkspaceId, ['shifts'], [['shift-week'], ['shift-cal']])
   const { data: serverShifts, dataUpdatedAt } = useQuery({
-    queryKey: ['shift-week', currentWorkspaceId, weekStart],
+    queryKey: ['shift-week', currentWorkspaceId, weekStart, 'v2'],
     enabled: !!currentWorkspaceId,
     queryFn: async () => {
+      // A hét UTÁNI hétfő is kell: annak az 1. (éjszakai) köre vasárnap este indul, tehát a vasárnapi cellában látszik
       const { data, error } = await supabase.from('shifts').select('*')
         .eq('workspace_id', currentWorkspaceId!)
-        .gte('work_date', weekStart).lte('work_date', addDays(weekStart, 6))
+        .gte('work_date', weekStart).lte('work_date', addDays(weekStart, 7))
       if (error) throw error
       return (data ?? []) as Shift[]
+    },
+  })
+  // Az előző hetek járat-párjai (melyik éjszakai járathoz melyik reggeli szokott tartozni) — a reggeli járat előtöltéséhez
+  const { data: pairRows } = useQuery({
+    queryKey: ['shift-pairs', currentWorkspaceId, weekStart],
+    enabled: !!currentWorkspaceId,
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.from('shifts').select('car_id, work_date, round, driver_id, route_id, is_box')
+        .eq('workspace_id', currentWorkspaceId!).eq('is_box', true).not('route_id', 'is', null)
+        .gte('work_date', addDays(weekStart, -21)).lt('work_date', weekStart)
+      if (error) throw error
+      return data ?? []
     },
   })
   // A most beírt, még mentés alatt álló cellák: AZONNAL látszanak a táblában, a mentés a háttérben megy.
   // Kulcs: autó|nap|kör. A réteg a szerverről jött hétre kerül rá, így egy közbeeső újratöltés (másik cella mentése,
   // élő frissítés) sem tünteti el a már beírt nevet; a mentés UTÁNI első friss adat érkezésekor kerül le.
   const [overlay, setOverlay] = useState<Record<string, { shown: ShiftPeople; isBox: boolean; seq: number; doneAt?: number }>>({})
-  const shifts = useMemo(() => {
+  const allShifts = useMemo(() => {
     const keys = Object.keys(overlay)
     if (!serverShifts || keys.length === 0) return serverShifts
-    const last = addDays(weekStart, 6)
+    const last = addDays(weekStart, 7)
     const out = [...serverShifts]
     for (const k of keys) {
       const [carId, date, r] = k.split('|')
@@ -106,6 +125,12 @@ export default function WeekTable() {
     }
     return out
   }, [serverShifts, overlay, weekStart, currentWorkspaceId])
+  // A HÉT sorai naptári nap szerint: az éjszakai kör az indulás estéjéhez tartozik (a hétfői munkanap 1. köre az
+  // előző vasárnap esti — az az előző hét; a következő hétfőé a mostani vasárnapé)
+  const shifts = useMemo(() => {
+    const last = addDays(weekStart, 6)
+    return allShifts?.filter((x) => { const d = roundDay(x); return d >= weekStart && d <= last })
+  }, [allShifts, weekStart])
   useEffect(() => {
     setOverlay((o) => {
       const drop = Object.keys(o).filter((k) => o[k].doneAt != null && dataUpdatedAt > o[k].doneAt!)
@@ -166,31 +191,29 @@ export default function WeekTable() {
   // Gyorsítás: a foglalt járatok nap + kör szerint előre csoportosítva (cellánként csak az adott nap néhány sora)
   const takenIndex = useMemo(() => {
     const m = new Map<string, { routeId: string; carId: string }[]>()
-    for (const s of shifts ?? []) {
+    for (const s of allShifts ?? []) {
       if (!s.route_id) continue
       const k = `${s.work_date}|${s.round ?? 1}`
       if (!m.has(k)) m.set(k, [])
       m.get(k)!.push({ routeId: s.route_id, carId: s.car_id })
     }
     return m
-  }, [shifts])
-  // Gyorsítás: beosztás autó + nap + kör szerint indexelve (a tábla minden cellája többször is lekérdezi)
+  }, [allShifts])
+  // Gyorsítás: beosztás autó + MUNKANAP + kör szerint indexelve (a tábla minden cellája többször is lekérdezi)
   const shiftIndex = useMemo(() => {
     const m = new Map<string, NonNullable<typeof shifts>[number]>()
     // az ELSŐ találat számít, ahogy eddig a keresésnél is
-    for (const s of shifts ?? []) { const k = `${s.car_id}|${s.work_date}|${s.round ?? 1}`; if (!m.has(k)) m.set(k, s) }
+    for (const s of allShifts ?? []) { const k = `${s.car_id}|${s.work_date}|${s.round ?? 1}`; if (!m.has(k)) m.set(k, s) }
     return m
-  }, [shifts])
+  }, [allShifts])
+  // Járat-párok: az előző hetekből és a mostani hétből tanulva (a frissebb dönt)
+  const pairHints = useMemo(() => routePairs([...(pairRows ?? []), ...(allShifts ?? [])]), [pairRows, allShifts])
   const shiftAt = (carId: string, date: string, round = 1) => shiftIndex.get(`${carId}|${date}|${round}`)
 
-  // Sor-módok: 2. kör (szezon) és betanuló mező — kézzel bekapcsolva, vagy ha a
-  // héten már van ilyen adat az autónál, automatikusan
-  const [roundCars, setRoundCars] = useState<string[]>([])
+  // Sor-mód: betanuló mező — kézzel bekapcsolva, vagy ha a héten már van ilyen adat az autónál, automatikusan.
+  // (A Box-autónál nincs külön „2. kör” kapcsoló: minden napnak van reggeli és éjszakai helye.)
   const [traineeCars, setTraineeCars] = useState<string[]>([])
-  // LOG-27: a meglévő 2. körös sorok akkor is látszanak, ha az autó már nem Box-kategóriás
-  const hasRound2 = (carId: string) => ((isBox(carId) || isMixed(carId)) && roundCars.includes(carId)) || (shifts ?? []).some((s) => s.car_id === carId && s.round === 2)
   const hasTrainee = (carId: string) => traineeCars.includes(carId) || (shifts ?? []).some((s) => s.car_id === carId && !!s.trainee_id)
-  const round2Count = (carId: string) => (shifts ?? []).filter((s) => s.car_id === carId && s.round === 2).length
   const traineeCount = (carId: string) => (shifts ?? []).filter((s) => s.car_id === carId && !!s.trainee_id).length
 
   // Sorok: amelyik autónak van beosztása a héten + a kézzel hozzáadottak
@@ -223,29 +246,39 @@ export default function WeekTable() {
   const [pendingBox, setPendingBox] = useState<string[]>([])
   const dayIsBox = (carId: string, date: string): boolean => {
     if (!isMixed(carId)) return isBox(carId)
-    const r1 = shiftAt(carId, date, 1), r2 = shiftAt(carId, date, 2)
-    if (r1 || r2) return !!(r1?.is_box || r2?.is_box)
+    const r1 = shiftAt(carId, date, 1)
+    if (r1 && !r1.is_box) return false // XL páros van a napon
+    const morning = shiftAt(carId, date, 2), night = shiftAt(carId, addDays(date, 1), 1)
+    // reggeli vagy este induló éjszakai van a napon; vagy az autó az előző esti éjszakai körről jön (az XL hely foglalt)
+    if (morning || night?.is_box || r1?.is_box) return true
     return pendingBox.includes(`${carId}|${date}`)
   }
-  // Az adott napon látszó körök: vegyes autónál a 2. kör csak Box napon (vagy ha már van benne adat)
-  const roundsOn = (carId: string, date: string): number[] =>
-    hasRound2(carId) && (!isMixed(carId) || dayIsBox(carId, date) || !!shiftAt(carId, date, 2)) ? [1, 2] : [1]
-  // A cella mezői: sofőr, (rakodó — 2 fős kategória vagy ha be van töltve),
+  // A nap cellájának helyei (lásd Slot): Box napon reggeli + éjszakai, különben az XL páros
+  const slotsOn = (carId: string, date: string): Slot[] => {
+    if (dayIsBox(carId, date)) return [{ kind: 'morning', wd: date, round: 2 }, { kind: 'night', wd: addDays(date, 1), round: 1 }]
+    // LOG-27: a meglévő 2. körös sor akkor is látszik, ha az autó már nem Box-kategóriás
+    return shiftAt(carId, date, 2) ? [{ kind: 'xl', wd: date, round: 1 }, { kind: 'legacy', wd: date, round: 2 }] : [{ kind: 'xl', wd: date, round: 1 }]
+  }
+  const isBoxSlot = (k: SlotKind) => k === 'morning' || k === 'night'
+  // A hely mezői: sofőr, (rakodó — 2 fős XL páros vagy ha be van töltve),
   // (betanuló — ha a sor betanuló-módban van vagy be van töltve)
-  const fieldsOf = (carId: string, s?: Shift, date?: string): Field[] => {
+  const fieldsOf = (carId: string, s: Shift | undefined, kind: SlotKind): Field[] => {
     const f: Field[] = ['driver_id']
-    const crew = isMixed(carId) && date ? (dayIsBox(carId, date) ? 1 : 2) : crewOf(carId)
+    const crew = isBoxSlot(kind) ? 1 : isMixed(carId) ? 2 : crewOf(carId)
     if (crew === 2 || s?.loader_id) f.push('loader_id')
     if (hasTrainee(carId) || s?.trainee_id) f.push('trainee_id')
     return f
   }
+  // A hely fejléce (reggeli / éjszakai felirat, járat, vegyes autónál a Box/XL váltó) látszik-e
+  const slotHead = (carId: string, slots: Slot[]) => slots.length > 1 || isMixed(carId) || isBoxSlot(slots[0].kind)
   // A sor magassága a hét legmagasabb cellájához igazodik (a két tábla
   // sormagassága különben szétcsúszna)
   const rowH = (carId: string) => {
-    const rounds = hasRound2(carId) ? 2 : 1
-    const maxFields = Math.max(...days.map((d) => Math.max(...[1, 2].map((r) => fieldsOf(carId, shiftAt(carId, d, r), d).length))))
-    const header = rounds > 1 || isMixed(carId) || (isBox(carId) && activeRoutes.length > 0) ? ROUND_LABEL_H + 10 : 0
-    return rounds * (maxFields * FIELD_H + BLOCK_PAD + header) + (rounds - 1) * 6
+    const perDay = days.map((d) => slotsOn(carId, d))
+    const maxSlots = Math.max(...perDay.map((sl) => sl.length))
+    const maxFields = Math.max(...perDay.flatMap((sl) => sl.map((x) => fieldsOf(carId, shiftAt(carId, x.wd, x.round), x.kind).length)))
+    const header = perDay.some((sl) => slotHead(carId, sl)) ? ROUND_LABEL_H + 10 : 0
+    return maxSlots * (maxFields * FIELD_H + BLOCK_PAD + header) + (maxSlots - 1) * 6
   }
   // Hány egymást követő sor tartozik ugyanabba a kategóriába (rowSpan-hoz)
   const groupSpan = (idx: number) => {
@@ -259,21 +292,23 @@ export default function WeekTable() {
   // Fejenkénti napszám ezen a héten (összes, Box, XL, betanuló) — a havi nézettel közös számítás
   const weekCounts = useMemo(() => {
     const isBoxCar = new Map((cars ?? []).map((c) => [c.id, !!c.category?.box_sheet]))
-    return crewDayCounts(shifts ?? [], members ?? [], (id) => !!isBoxCar.get(id))
-  }, [shifts, members, cars])
+    // naptári nap szerint, mint a bérben: az éjszakai kör az indulás estéjén, a betanuló műszakonként egy nap
+    const view = accountingView(allShifts ?? [], [], { start: weekStart, endExclusive: addDays(weekStart, 7) })
+    return crewDayCounts(view.shifts, members ?? [], (id) => !!isBoxCar.get(id))
+  }, [allShifts, members, cars, weekStart])
 
-  // Ütközés: ugyanaz az ember aznap több AUTÓRA beosztva (ugyanannak az autónak
-  // a két köre nem ütközés — szezonban egy ember mehet mindkettőt)
+  // Ütközés: ugyanaz az ember ugyanazon a MUNKANAPON (este + másnap reggel) több AUTÓRA beosztva
+  // (ugyanannak az autónak az éjszakai és a reggeli köre nem ütközés — egy ember viszi mindkettőt)
   const dupSet = useMemo(() => {
     const carsOf = new Map<string, Set<string>>()
-    for (const s of shifts ?? []) for (const uid of [s.driver_id, s.loader_id, s.trainee_id]) {
+    for (const s of allShifts ?? []) for (const uid of [s.driver_id, s.loader_id, s.trainee_id]) {
       if (!uid) continue
       const k = `${s.work_date}|${uid}`
       if (!carsOf.has(k)) carsOf.set(k, new Set())
       carsOf.get(k)!.add(s.car_id)
     }
     return new Set([...carsOf.entries()].filter(([, cs]) => cs.size > 1).map(([k]) => k))
-  }, [shifts])
+  }, [allShifts])
 
   // Egy cella mentése a szerverre. A módosítás alapja a SZERVER aktuális sora, nem a cache (LOG-07) — így két vezető /
   // két fül nem írja felül egymás beírását (korábban mind a négy mező a régi cache-ből ment vissza).
@@ -309,13 +344,13 @@ export default function WeekTable() {
   // Egy cella mentései sorban futnak (nem előzik meg egymást); hibánál a réteg lekerül, és a valódi állapot látszik.
   const saveQueue = useRef(new Map<string, Promise<void>>())
   const editSeq = useRef(0)
-  function setCell(carId: string, date: string, round: number, field: Field | 'route_id', value: string, extra?: Partial<Pick<Shift, 'driver_id' | 'loader_id' | 'trainee_id'>>): Promise<void> {
+  function setCell(carId: string, date: string, round: number, field: Field | 'route_id', value: string, extra?: Partial<Pick<Shift, 'driver_id' | 'loader_id' | 'trainee_id'>>, box?: boolean): Promise<void> {
     if (!currentWorkspaceId || !profile) return Promise.resolve()
     const ws = currentWorkspaceId, uid = profile.id
     setError(null)
     const shown = nextShiftValues(shiftAt(carId, date, round) ?? null, field, value, extra)
     if (field === 'route_id' && value && isEmptyShift(shown)) { setError('Előbb válassz sofőrt vagy rakodót, utána a járatot.'); return Promise.resolve() }
-    const mixedBox = isMixed(carId) ? round === 2 || dayIsBox(carId, date) : undefined
+    const mixedBox = isMixed(carId) ? box ?? (round === 2 || dayIsBox(carId, date)) : undefined
     const slot = `${carId}|${date}|${round}`
     const seq = ++editSeq.current
     setOverlay((o) => ({ ...o, [slot]: { shown, isBox: mixedBox ?? isBox(carId), seq } }))
@@ -342,41 +377,42 @@ export default function WeekTable() {
     return run
   }
 
-  // Vegyes autó: a nap átállítása Box ↔ XL. Ha a napra már van beosztás, a sor(ok)ra mentjük;
-  // XL-re váltáskor a járat lekerül, a 2. kört előbb ki kell üríteni.
-  async function setDayMode(carId: string, date: string, box: boolean) {
-    if (!currentWorkspaceId) return
+  // Egy hely szerkesztése. Az ÉJSZAKAI körnél a másnap reggeli (ugyanannak a műszaknak a 2. köre) magától követi:
+  // ugyanaz az ember, a betanulója és a szokásos járat-pár — amíg a vezető a reggelire mást nem ír (lásd linkedMorningEdit).
+  function editSlot(carId: string, slot: Slot, field: Field | 'route_id', value: string) {
+    const before = shiftAt(carId, slot.wd, slot.round) ?? null
+    void setCell(carId, slot.wd, slot.round, field, value, undefined, isBoxSlot(slot.kind))
+    if (slot.kind !== 'night') return
+    const link = linkedMorningEdit(before, shiftAt(carId, slot.wd, 2) ?? null, field, value, (nightRoute) => {
+      const to = pairHints.get(nightRoute)
+      return to && activeRoutes.some((r) => r.id === to) && !takenRoutes(slot.wd, 2, carId).has(to) ? to : null
+    })
+    if (link) void setCell(carId, slot.wd, 2, link.field as Field | 'route_id', link.value, link.extra, true)
+  }
+
+  // Vegyes autó: a nap átállítása Box ↔ XL. Csak ÜRES napon váltható — a már beírt emberek ne kerüljenek
+  // csendben másik fajta helyre (Box napon reggeli + éjszakai és járat, XL napon páros).
+  function setDayMode(carId: string, date: string, box: boolean) {
     setError(null)
     const key = `${carId}|${date}`
-    setBusyCell(key)
-    try {
-      const { data: rows, error: rErr } = await supabase.from('shifts').select('id, round').eq('car_id', carId).eq('work_date', date)
-      if (rErr) throw rErr
-      if (!box && (rows ?? []).some((r) => r.round === 2)) { setError('Előbb ürítsd ki a 2. kör mezőit ezen a napon, utána állíthatod XL-re.'); return }
-      if ((rows ?? []).length > 0) {
-        const { error } = await supabase.from('shifts').update(box ? { is_box: true } : { is_box: false, route_id: null })
-          .in('id', (rows ?? []).map((r) => r.id))
-        if (error) throw error
-      }
-      setPendingBox((p) => (box ? [...p.filter((x) => x !== key), key] : p.filter((x) => x !== key)))
-      await qc.invalidateQueries({ queryKey: ['shift-week'] })
-      await qc.invalidateQueries({ queryKey: ['shift-cal'] })
-    } catch (e) {
-      setError(errMsg(e, 'Mentési hiba'))
-    } finally {
-      setBusyCell(null)
-    }
+    const xl = shiftAt(carId, date, 1)
+    if (box && xl && !xl.is_box) { setError('Előbb ürítsd ki a nap XL mezőit, utána állíthatod Boxra.'); return }
+    if (!box && (shiftAt(carId, date, 2) || shiftAt(carId, addDays(date, 1), 1)?.is_box)) { setError('Előbb ürítsd ki a nap reggeli és éjszakai mezőit, utána állíthatod XL-re.'); return }
+    if (!box && xl?.is_box) { setError('Az autó az előző esti éjszakai körről jön, ezért ezen a napon nem állítható XL-re.'); return }
+    setPendingBox((p) => (box ? [...p.filter((x) => x !== key), key] : p.filter((x) => x !== key)))
   }
 
   async function copyPrevWeek() {
     if (!currentWorkspaceId || !profile) return
     setCopyMsg(null); setError(null)
     const prevStart = addDays(weekStart, -7)
-    const { data: prev, error: pErr } = await supabase.from('shifts').select('*')
-      .eq('workspace_id', currentWorkspaceId).gte('work_date', prevStart).lt('work_date', weekStart)
+    // az előző hét a NAPTÁRI napok szerint: a vasárnap esti éjszakai kör a mostani hétfő munkanapján van
+    const { data: prevAll, error: pErr } = await supabase.from('shifts').select('*')
+      .eq('workspace_id', currentWorkspaceId).gte('work_date', prevStart).lte('work_date', weekStart)
     if (pErr) { setError(pErr.message); return }
-    if ((prev ?? []).length === 0) { setCopyMsg('Az előző héten nincs beosztás.'); return }
-    const rows = prev!.map((s) => ({
+    const prev = (prevAll ?? []).filter((x) => { const d = roundDay(x); return d >= prevStart && d < weekStart })
+    if (prev.length === 0) { setCopyMsg('Az előző héten nincs beosztás.'); return }
+    const rows = prev.map((s) => ({
       workspace_id: currentWorkspaceId, work_date: addDays(s.work_date, 7), car_id: s.car_id, round: s.round ?? 1,
       driver_id: s.driver_id, loader_id: s.loader_id, trainee_id: s.trainee_id, route_id: s.route_id, created_by: profile.id,
       is_box: s.is_box, // vegyes autónál a nap módja is átjön (kategóriás autónál a szerver úgyis a kategóriából állítja)
@@ -456,10 +492,11 @@ export default function WeekTable() {
     if (!currentWorkspaceId) return
     setError(null); setRowBusy(true)
     try {
-      const { error } = await supabase.from('shifts').update({ car_id: toId })
-        .eq('workspace_id', currentWorkspaceId).eq('car_id', fromId)
-        .gte('work_date', weekStart).lte('work_date', addDays(weekStart, 6))
-      if (error) throw error
+      const ids = weekShiftsOf(fromId).map((x) => x.id).filter((id) => !id.startsWith('tmp-'))
+      if (ids.length > 0) {
+        const { error } = await supabase.from('shifts').update({ car_id: toId }).eq('workspace_id', currentWorkspaceId).in('id', ids)
+        if (error) throw error
+      }
       setAddedCars((p) => [...p.filter((id) => id !== fromId), toId])
       setRowMenu(null)
       await qc.invalidateQueries({ queryKey: ['shift-week'] })
@@ -474,10 +511,11 @@ export default function WeekTable() {
     if (!currentWorkspaceId) return
     setError(null); setRowBusy(true)
     try {
-      const { error } = await supabase.from('shifts').delete()
-        .eq('workspace_id', currentWorkspaceId).eq('car_id', carId)
-        .gte('work_date', weekStart).lte('work_date', addDays(weekStart, 6))
-      if (error) throw error
+      const ids = weekShiftsOf(carId).map((x) => x.id).filter((id) => !id.startsWith('tmp-'))
+      if (ids.length > 0) {
+        const { error } = await supabase.from('shifts').delete().eq('workspace_id', currentWorkspaceId).in('id', ids)
+        if (error) throw error
+      }
       setAddedCars((p) => p.filter((id) => id !== carId))
       setRowMenu(null)
       await qc.invalidateQueries({ queryKey: ['shift-week'] })
@@ -511,18 +549,21 @@ export default function WeekTable() {
       const DAY_ABBR = ['H', 'K', 'Sze', 'Cs', 'P', 'Szo', 'V']
       const dayIdx = (iso: string) => (new Date(`${iso}T12:00:00`).getDay() + 6) % 7
       const byUser = new Map<string, { date: string; text: string }[]>()
-      const add = (uid: string | null, date: string, carId: string, role: string, round: number, route: string | null) => {
+      // part: Box-körnél a napszak — a reggeli kör a saját napján, az éjszakai az indulás estéjén szerepel
+      const add = (uid: string | null, date: string, carId: string, role: string, part: '' | 'reggel' | 'este', route: string | null) => {
         if (!uid) return
         const plate = carOf(carId)?.plate ?? '?'
-        const single = crewOf(carId) === 1 && role !== 'betanuló'
-        const entry = { date, text: `${DAY_ABBR[dayIdx(date)]}: ${plate}${route ? ` ${route} járat` : ''}${round === 2 ? ' (2. kör)' : ''}${single ? '' : ` (${role})`}` }
+        const single = (part !== '' || crewOf(carId) === 1) && role !== 'betanuló'
+        const entry = { date: `${date}${part === 'este' ? 'b' : 'a'}`, text: `${DAY_ABBR[dayIdx(date)]}${part ? ` ${part}` : ''}: ${plate}${route ? ` ${route} járat` : ''}${single ? '' : ` (${role})`}` }
         byUser.set(uid, [...(byUser.get(uid) ?? []), entry])
       }
       for (const sh of list) {
         const rc = routeCode(sh.route_id)
-        add(sh.driver_id, sh.work_date, sh.car_id, 'sofőr', sh.round ?? 1, rc)
-        add(sh.loader_id, sh.work_date, sh.car_id, 'rakodó', sh.round ?? 1, rc)
-        add(sh.trainee_id, sh.work_date, sh.car_id, 'betanuló', sh.round ?? 1, rc)
+        const day = roundDay(sh)
+        const part = sh.is_box ? ((sh.round ?? 1) === 1 ? 'este' : 'reggel') : ''
+        add(sh.driver_id, day, sh.car_id, 'sofőr', part, rc)
+        add(sh.loader_id, day, sh.car_id, 'rakodó', part, rc)
+        add(sh.trainee_id, day, sh.car_id, 'betanuló', part, rc)
       }
       // Párhuzamosan megy minden címzettnek; a szerver megmondja, hány ESZKÖZRE
       // sikerült ténylegesen kézbesíteni — ezt írjuk ki, nem vak "kiküldve"-t.
@@ -531,7 +572,7 @@ export default function WeekTable() {
       const results = await Promise.allSettled(
         [...byUser.entries()].map(async ([uid, entries]) => {
           entries.sort((a, b) => a.date.localeCompare(b.date))
-          const dayCount = new Set(entries.map((e) => e.date)).size
+          const dayCount = new Set(entries.map((e) => e.date.slice(0, 10))).size
           const body = `${formatDate(weekStart)} – ${formatDate(days[6])}: ${dayCount} nap — ${entries.map((e) => e.text).join(', ')}`
           return await sendPush([uid], '📅 Megjött a heti beosztásod', body, '/beosztas')
         }),
@@ -664,61 +705,63 @@ export default function WeekTable() {
                     )}
                   <tr style={{ height: rowH(carId) }}>
                     {days.map((d, di) => {
-                      const busy = busyCell === `${carId}|${d}`
                       const rowBg = rowIdx % 2 ? 'var(--bg-elev-2)' : 'var(--bg)'
-                      const rounds = roundsOn(carId, d)
+                      const slots = slotsOn(carId, d)
                       const mixed = isMixed(carId)
                       const boxDay = dayIsBox(carId, d)
+                      const head = slotHead(carId, slots)
+                      const locked = isArchived(carId)
                       return (
-                        <td key={d} style={{ verticalAlign: 'top', background: d === today ? 'rgba(20,184,166,.10)' : rowBg, borderRadius: 8, padding: 4, opacity: busy ? 0.55 : 1 }}>
-                          {rounds.map((round) => {
-                            const s = shiftAt(carId, d, round)
-                            // 1 fős kategória: csak sofőr-mező (a rakodó/betanuló akkor is látszik, ha be van töltve, hogy törölhető legyen)
-                            const fields = fieldsOf(carId, s, d)
+                        <td key={d} style={{ verticalAlign: 'top', background: d === today ? 'rgba(20,184,166,.10)' : rowBg, borderRadius: 8, padding: 4 }}>
+                          {slots.map((slot, si) => {
+                            const s = shiftAt(carId, slot.wd, slot.round)
+                            const fields = fieldsOf(carId, s, slot.kind)
+                            const boxSlot = isBoxSlot(slot.kind)
+                            // összekötve a műszak másik körével: ugyanaz az ember viszi az éjszakait és a másnap reggelit
+                            const other = boxSlot ? shiftAt(carId, slot.wd, slot.kind === 'night' ? 2 : 1) : undefined
+                            const linked = !!s?.driver_id && other?.driver_id === s.driver_id
                             return (
-                              <div key={round} style={{ marginBottom: round < rounds.length ? 6 : 0 }}>
-                                {(rounds.length > 1 || mixed || (boxDay && activeRoutes.length > 0)) && (
+                              <div key={slot.kind} style={{ marginBottom: si < slots.length - 1 ? 6 : 0 }}>
+                                {head && (
                                   <div className="between" style={{ gap: 4, minHeight: ROUND_LABEL_H + 10, marginBottom: 2 }}>
-                                    {mixed && round === 1 ? (
-                                      // Vegyes autó: a nap módja egy koppintással vált (Box: járat + 2. kör, XL: páros)
-                                      <button type="button" disabled={busy || isArchived(carId)} aria-pressed={boxDay}
-                                        title={boxDay ? 'Box nap — koppints, ha ezen a napon XL-ben megy' : 'XL nap — koppints, ha ezen a napon Boxban megy'}
-                                        style={{ border: '1px solid var(--border)', background: boxDay ? 'var(--primary-ghost)' : 'transparent', color: boxDay ? 'var(--primary)' : 'var(--text-dim)', borderRadius: 6, height: 20, padding: '0 6px', fontSize: 9, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
-                                        onClick={() => void setDayMode(carId, d, !boxDay)}>
-                                        {boxDay ? (rounds.length > 1 ? 'Box · 1. kör' : 'Box') : 'XL'}
-                                      </button>
-                                    ) : (
-                                      <span className="tiny muted" style={{ fontSize: 9, fontWeight: 700, paddingLeft: 2, whiteSpace: 'nowrap' }}>{rounds.length > 1 ? `${round}. kör` : 'járat'}</span>
-                                    )}
-                                    <span className="row" style={{ gap: 3 }}>
-                                      {boxDay && activeRoutes.length > 0 && (
-                                        // Melyik járatot viszi (R, G, I…)
-                                        <select className="select" value={s?.route_id ?? ''} disabled={busy || isArchived(carId)} title="Járat"
-                                          style={{ minHeight: 20, height: 20, padding: '0 16px 0 4px', fontSize: 10, borderRadius: 6, width: 'auto', maxWidth: 70, fontWeight: 700 }}
-                                          onChange={(e) => void setCell(carId, d, round, 'route_id', e.target.value)}>
-                                          <option value="">— járat —</option>
-                                          {(() => { const taken = takenRoutes(d, round, carId); return activeRoutes.map((r) => { const by = taken.get(r.id); return <option key={r.id} value={r.id} disabled={!!by}>{by ? `${r.code} — ${by}` : r.code}</option> }) })()}
-                                          {s?.route_id && !activeRoutes.some((r) => r.id === s.route_id) && <option value={s.route_id}>{routeCode(s.route_id) ?? '?'}</option>}
-                                        </select>
+                                    <span className="row" style={{ gap: 3, minWidth: 0 }}>
+                                      {mixed && si === 0 && (
+                                        // Vegyes autó: a nap módja egy koppintással vált (Box: reggeli + éjszakai kör járattal, XL: páros)
+                                        <button type="button" disabled={locked} aria-pressed={boxDay}
+                                          title={boxDay ? 'Box nap — koppints, ha ezen a napon XL-ben megy' : 'XL nap — koppints, ha ezen a napon Boxban megy'}
+                                          style={{ border: '1px solid var(--border)', background: boxDay ? 'var(--primary-ghost)' : 'transparent', color: boxDay ? 'var(--primary)' : 'var(--text-dim)', borderRadius: 6, height: 20, padding: '0 6px', fontSize: 9, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                                          onClick={() => setDayMode(carId, d, !boxDay)}>
+                                          {boxDay ? 'Box' : 'XL'}
+                                        </button>
                                       )}
-                                      {round === 2 && (() => {
-                                        const r1 = shiftAt(carId, d, 1)
-                                        const can = !!(r1?.driver_id || r1?.loader_id) && !s?.driver_id && !s?.loader_id
-                                        return can ? (
-                                          // Egy koppintás: az 1. kör embere(i) a 2. körre is
-                                          <button type="button" disabled={busy || isArchived(carId)} title="Az 1. kör embere a 2. körre is"
-                                            style={{ border: '1px solid var(--border)', background: 'var(--primary-ghost)', color: 'var(--primary)', borderRadius: 6, height: 20, padding: '0 5px', fontSize: 9, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 2 }}
-                                            onClick={() => void setCell(carId, d, 2, 'driver_id', r1!.driver_id ?? '', { loader_id: r1!.loader_id ?? null })}>
-                                            <Icon name="arrow-down" size={10} />mint az 1.
-                                          </button>
-                                        ) : null
-                                      })()}
+                                      {boxSlot ? (
+                                        <span className="wk-slot-label"
+                                          title={slot.kind === 'night'
+                                            ? `Éjszakai kör: ${DAY_NAMES_LONG[di].toLowerCase()} este ${NIGHT_START} körül indul${linked ? ' — a másnap reggeli kört is ő viszi' : ''}`
+                                            : `Reggeli kör: ${DAY_NAMES_LONG[di].toLowerCase()} ${MORNING_START}-kor indul${linked ? ' — az előző esti éjszakai kör embere viszi tovább' : ''}`}>
+                                          <Icon name={slot.kind === 'night' ? 'moon' : 'sun'} size={11} />
+                                          {slot.kind === 'night' ? 'Éjszakai' : 'Reggeli'}
+                                          {linked && <Icon name={slot.kind === 'night' ? 'arrow-right' : 'arrow-left'} size={11} className="wk-slot-link" />}
+                                        </span>
+                                      ) : !mixed && (
+                                        <span className="tiny muted" style={{ fontSize: 9, fontWeight: 700, paddingLeft: 2, whiteSpace: 'nowrap' }}>{slot.kind === 'legacy' ? '2. kör' : '1. kör'}</span>
+                                      )}
                                     </span>
+                                    {boxSlot && activeRoutes.length > 0 && (
+                                      // Melyik járatot viszi (R, G, I…)
+                                      <select className="select" value={s?.route_id ?? ''} disabled={locked} title={slot.kind === 'night' ? 'Éjszakai járat' : 'Reggeli járat'}
+                                        style={{ minHeight: 20, height: 20, padding: '0 16px 0 4px', fontSize: 10, borderRadius: 6, width: 'auto', maxWidth: 70, fontWeight: 700 }}
+                                        onChange={(e) => editSlot(carId, slot, 'route_id', e.target.value)}>
+                                        <option value="">— járat —</option>
+                                        {(() => { const taken = takenRoutes(slot.wd, slot.round, carId); return activeRoutes.map((r) => { const by = taken.get(r.id); return <option key={r.id} value={r.id} disabled={!!by}>{by ? `${r.code} — ${by}` : r.code}</option> }) })()}
+                                        {s?.route_id && !activeRoutes.some((r) => r.id === s.route_id) && <option value={s.route_id}>{routeCode(s.route_id) ?? '?'}</option>}
+                                      </select>
+                                    )}
                                   </div>
                                 )}
                                 {fields.map((field, fi) => {
                                   const val = s?.[field] ?? ''
-                                  const dup = !!val && dupSet.has(`${d}|${val}`)
+                                  const dup = !!val && dupSet.has(`${slot.wd}|${val}`)
                                   return (
                                     <div key={field} style={{ marginBottom: fi < fields.length - 1 ? 3 : 0 }}>
                                       <PersonPicker
@@ -727,12 +770,12 @@ export default function WeekTable() {
                                         options={memberOptions}
                                         fallbackLabel={val && members && !memberIdSet.has(val) ? `${goneNames?.[val] ?? 'Ismeretlen'} — letiltva` : undefined}
                                         placeholder={FIELD_PH[field]}
-                                        disabled={busy || isArchived(carId)}
+                                        disabled={locked}
                                         danger={dup}
-                                        title={dup ? 'Ütközés: aznap másik autóra is be van osztva!' : FIELD_LABEL[field]}
-                                        onChange={(id) => void setCell(carId, d, round, field, id)}
-                                        inputData={{ 'data-wk': navKey(carId, di, round, field) }}
-                                        onNav={(dir) => handleNav(navKey(carId, di, round, field), dir)}
+                                        title={dup ? 'Ütközés: ugyanabban a műszakban másik autóra is be van osztva!' : FIELD_LABEL[field]}
+                                        onChange={(id) => editSlot(carId, slot, field, id)}
+                                        inputData={{ 'data-wk': navKey(carId, di, si + 1, field) }}
+                                        onNav={(dir) => handleNav(navKey(carId, di, si + 1, field), dir)}
                                       />
                                     </div>
                                   )
@@ -786,15 +829,9 @@ export default function WeekTable() {
                 </div>
                 {(() => {
                   const cid = rowMenu.carId
-                  const r2 = hasRound2(cid); const n2 = round2Count(cid)
                   const tr = hasTrainee(cid); const nt = traineeCount(cid)
                   return (
                     <div className="stack" style={{ gap: 6 }}>
-                      {(isBox(cid) || isMixed(cid)) && <button type="button" className={`btn sm ${r2 ? 'secondary' : 'ghost'}`} disabled={rowBusy || (r2 && n2 > 0)}
-                        title={r2 && n2 > 0 ? 'Előbb üresítsd ki a 2. kör mezőit' : undefined}
-                        onClick={() => setRoundCars((p) => (r2 ? p.filter((x) => x !== cid) : [...p, cid]))}>
-                        <Icon name="repeat" size={14} />{r2 ? `2. kör: bekapcsolva${n2 ? ` (${n2} nap)` : ''}` : '2. kör bekapcsolása (szezon)'}
-                      </button>}
                       <button type="button" className={`btn sm ${tr ? 'secondary' : 'ghost'}`} disabled={rowBusy || (tr && nt > 0)}
                         title={tr && nt > 0 ? 'Előbb üresítsd ki a betanuló mezőket' : undefined}
                         onClick={() => setTraineeCars((p) => (tr ? p.filter((x) => x !== cid) : [...p, cid]))}>
@@ -829,8 +866,12 @@ export default function WeekTable() {
           ))}
         </select>
         <div className="tiny muted">
-          A cella azonnal mentődik. Piros keret = az ember aznap másik autóra is be van osztva.
-          Billentyűzettel: <strong>Tab</strong> a következő napra lép, <strong>Shift+Tab</strong> vissza, <strong>Enter</strong> az alatta lévő névre — a begépelt név első találatát közben kiválasztja. Mező kiürítése törli a napi beosztást. A rendszámra koppintva: autó cseréje / kivétele, <strong>betanuló</strong> mező, Box-autónál <strong>2. kör</strong> (szezon, akár más emberrel). Box-autónál a 2. körnél a „mint az 1.” gomb átmásolja az 1. kör emberét, a kör neve (R, G, I…) a kis legördülőből választható. <strong>Vegyes</strong> (kategória nélküli) autónál a cella tetején naponként váltható, hogy aznap <strong>Box</strong> vagy <strong>XL</strong>: Box napon van járat és 2. kör. Görgethető oldalra →
+          A cella azonnal mentődik. Piros keret = az ember ugyanabban a műszakban másik autóra is be van osztva.
+          <strong> Box-autónál</strong> minden napnak két helye van: <strong>Reggeli</strong> ({MORNING_START}) és <strong>Éjszakai</strong> (este {NIGHT_START} körül indul).
+          Elég az <strong>éjszakaira</strong> beírni az embert: a <strong>másnap reggeli</strong> kört magától ő kapja (a betanulójával és a szokásos járat-párral együtt) — a kis nyíl jelzi, hogy a két kör össze van kötve.
+          Ha a reggelit más viszi, írd át a reggeli mezőt; ha valaki csak egy kört visz, a másik mezőt ürítsd ki vagy írj bele mást.
+          Minden kör a saját napjához számít: az este induló éjszakai az indulás napjához, a reggeli a reggel napjához (hónap végén ez dönti el, melyik hónap).
+          Billentyűzettel: <strong>Tab</strong> a következő napra lép, <strong>Shift+Tab</strong> vissza, <strong>Enter</strong> az alatta lévő névre — a begépelt név első találatát közben kiválasztja. Mező kiürítése törli a beosztást. A rendszámra koppintva: autó cseréje / kivétele, <strong>betanuló</strong> mező. <strong>Vegyes</strong> (kategória nélküli) autónál a cella tetején naponként váltható, hogy aznap <strong>Box</strong> vagy <strong>XL</strong> (üres napon). Görgethető oldalra →
         </div>
       </div>
 

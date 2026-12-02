@@ -55,8 +55,8 @@ export function openPayslip(row: PayrollRow, ymRaw: string, basis: 'checkin' | '
     <tr><td>XL sofőr napok</td><td>${row.driverDays} nap</td><td>${HUF(row.driverPay)}</td></tr>
     <tr><td>XL rakodó napok</td><td>${row.loaderDays} nap</td><td>${HUF(row.loaderPay)}</td></tr>
     ${(row.xlBonusDays ?? 0) > 0 ? `<tr><td>XL sikerdíj</td><td>${row.xlBonusDays} nap</td><td>${HUF(row.xlBonusPay ?? 0)}</td></tr>` : ''}
-    ${row.boxDays > 0 ? `<tr><td>Box sofőr napok (1. kör)</td><td>${row.boxDays} nap</td><td>${HUF(row.boxPay)}</td></tr>` : ''}
-    ${row.boxRound2Days > 0 ? `<tr><td>Box 2. körök</td><td>${row.boxRound2Days} db</td><td>${HUF(row.boxRound2Pay)}</td></tr>` : ''}
+    ${row.boxDays > 0 ? `<tr><td>Box körök (alapdíj)</td><td>${row.boxDays} db</td><td>${HUF(row.boxPay)}</td></tr>` : ''}
+    ${row.boxRound2Days > 0 ? `<tr><td>Box második körök (éjszakai után a reggeli)</td><td>${row.boxRound2Days} db</td><td>${HUF(row.boxRound2Pay)}</td></tr>` : ''}
     ${row.traineeDays > 0 ? `<tr><td>XL betanuló napok</td><td>${row.traineeDays} nap</td><td>${HUF(row.traineePay)}</td></tr>` : ''}
     ${row.boxTraineeDays > 0 ? `<tr><td>Box betanuló napok</td><td>${row.boxTraineeDays} nap</td><td>${HUF(row.boxTraineePay)}</td></tr>` : ''}
     <tr><td>Alapbér összesen</td><td>${row.days} nap</td><td>${HUF(row.base)}</td></tr>

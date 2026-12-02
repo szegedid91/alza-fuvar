@@ -6,7 +6,7 @@ import { useWorkspace } from '../context/WorkspaceContext'
 import { useMembers } from '../hooks/useMembers'
 import { todayISO, formatDate, formatHuf, adjustmentTypeLabel, parseHuf, isCrewRole, memberLabel } from '../lib/labels'
 import { resolveNames } from '../lib/names'
-import { sumAdvances, monthRange, currentYm, buildDayComps, payForDay, rateSetOf, advanceCoverage, advanceLimitError, advanceDays, defaultDateForMonth, accountingDate, type AdvanceBasis } from '../lib/payroll'
+import { sumAdvances, monthRange, currentYm, buildDayComps, payForDay, rateSetOf, advanceCoverage, advanceLimitError, advanceDays, defaultDateForMonth, accountingDate, accountingView, type AdvanceBasis } from '../lib/payroll'
 import { readPayBasis, savePayBasis } from '../lib/payBasis'
 import { openReceipt } from '../lib/receipt'
 import { monthTitle, shiftMonth } from '../lib/calendar'
@@ -117,23 +117,26 @@ export default function Adjustments() {
   // A kiválasztott munkatárs becsekkolásai és beosztásai a hónapban, a hónapra érvényes napidíjjal —
   // a napi díj ugyanazzal a számítással készül, mint a Bérszámításban (szerep a beosztásból)
   const { data: monthData, isError: workedError } = useQuery({
-    queryKey: ['adjustments', 'worked', 'v2', currentWorkspaceId, userId, ym],
+    queryKey: ['adjustments', 'worked', 'v3', currentWorkspaceId, userId, ym],
     enabled: !!currentWorkspaceId && !!userId,
     queryFn: async () => {
       const { start, endExclusive } = monthRange(ym)
+      // A hónap UTÁNI nap is kell (lte): annak az éjszakai köre a hónap utolsó estéjén indul, tehát ide számít
       const [ci, sh, ws, hist] = await Promise.all([
-        supabase.from('check_ins').select('work_date')
-          .eq('workspace_id', currentWorkspaceId!).eq('user_id', userId).gte('work_date', start).lt('work_date', endExclusive),
+        supabase.from('check_ins').select('user_id, work_date')
+          .eq('workspace_id', currentWorkspaceId!).eq('user_id', userId).gte('work_date', start).lte('work_date', endExclusive),
         supabase.from('shifts').select('driver_id, loader_id, trainee_id, work_date, round, is_box, car:cars(category:car_categories(box_sheet))')
           .eq('workspace_id', currentWorkspaceId!)
-          .or(`driver_id.eq.${userId},loader_id.eq.${userId},trainee_id.eq.${userId}`).gte('work_date', start).lt('work_date', endExclusive),
+          .or(`driver_id.eq.${userId},loader_id.eq.${userId},trainee_id.eq.${userId}`).gte('work_date', start).lte('work_date', endExclusive),
         supabase.from('workspaces').select(RATE_COLS).eq('id', currentWorkspaceId!).maybeSingle(),
         supabase.from('workspace_rate_history').select(RATE_COLS)
           .eq('workspace_id', currentWorkspaceId!).lte('valid_from', start).order('valid_from', { ascending: false }).limit(1),
       ])
       for (const r of [ci, sh, ws, hist]) if (r.error) throw r.error
       const rate = hist.data?.[0] ? rateSetOf(hist.data[0]) : ws.data ? rateSetOf(ws.data) : undefined
-      return { checkins: [...new Set((ci.data ?? []).map((c) => c.work_date))], shifts: sh.data ?? [], rate }
+      // Elszámolási nézet: minden kör a saját naptári napján (az éjszakai az indulás estéjén) — ugyanaz, mint a Bér oldalon
+      const view = accountingView(sh.data ?? [], ci.data ?? [], { start, endExclusive })
+      return { checkins: [...new Set(view.checkins.map((c) => c.work_date))], shifts: view.shifts, rate }
     },
   })
   // A napok, amelyekből előleg adható — a választott alap szerint (becsekkolás / beosztás)

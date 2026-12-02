@@ -14,6 +14,7 @@ import SwapApprovals from './shift/SwapApprovals'
 import RouteCancelCard from '../components/RouteCancelCard'
 import CrewDaysCard from '../components/CrewDaysCard'
 import { crewDayCounts } from '../lib/crewDayCounts'
+import { accountingView, isNightRound, roundDay } from '../lib/payroll'
 import WeekTable from './shift/WeekTable'
 import Icon, { type IconName } from '../components/Icon'
 import type { Tables } from '../lib/database.types'
@@ -58,7 +59,7 @@ export default function ShiftEditor() {
 
   // A hónap beosztásai + eseményei egy lekérdezés-körben
   const { data: cal } = useQuery<MonthData>({
-    queryKey: ['shift-cal', currentWorkspaceId, month],
+    queryKey: ['shift-cal', currentWorkspaceId, month, 'v2'],
     enabled: !!currentWorkspaceId,
     queryFn: async () => {
       const ws = currentWorkspaceId!
@@ -72,7 +73,8 @@ export default function ShiftEditor() {
       // félrevezetne: üresnek látszó napokra a bér ugyanúgy fizet
       const [shifts, incidents, cleanings, geoCk, issues, switches] = await Promise.all([
         fetchAll((f, t) => supabase.from('shifts').select('*')
-          .eq('workspace_id', ws).gte('work_date', start).lt('work_date', end).order('id').range(f, t)),
+          // a hónap utáni nap is kell: annak az éjszakai köre a hónap utolsó estéjén indul (ott is látszik)
+          .eq('workspace_id', ws).gte('work_date', start).lte('work_date', end).order('id').range(f, t)),
         fetchAll((f, t) => supabase.from('incidents').select('work_date, car_id, user_id, note, created_at')
           .eq('workspace_id', ws).gte('work_date', start).lt('work_date', end).order('id').range(f, t)),
         fetchAll((f, t) => supabase.from('cleanings').select('work_date, car_id, user_id, created_at')
@@ -114,17 +116,25 @@ export default function ShiftEditor() {
   // Havi összesítő: ki hány napot dolgozott (összes, Box, XL, betanuló) — a heti nézettel közös számítás
   const monthCounts = useMemo(() => {
     const isBoxCar = new Map((cars ?? []).map((c) => [c.id, !!c.category?.box_sheet]))
-    return crewDayCounts(cal?.shifts ?? [], members ?? [], (id) => !!isBoxCar.get(id)) // a sor saját is_box jelölése dönt, ez csak tartalék
-  }, [cal, members, cars])
+    // naptári nap szerint: az éjszakai kör az indulás estéjén, a betanuló műszakonként egy nap
+    const view = accountingView(cal?.shifts ?? [], [], { start: `${month}-01`, endExclusive: shiftMonth(month, 1) + '-01' })
+    return crewDayCounts(view.shifts, members ?? [], (id) => !!isBoxCar.get(id)) // a sor saját is_box jelölése dönt, ez csak tartalék
+  }, [cal, members, cars, month])
 
   const shiftsByDay = useMemo(() => {
     const map = new Map<string, Shift[]>()
+    // Minden kör a SAJÁT naptári napján látszik: az éjszakai (Box 1. kör) az indulás estéjén, a reggeli a reggel napján
     for (const s of cal?.shifts ?? []) {
-      if (!map.has(s.work_date)) map.set(s.work_date, [])
-      map.get(s.work_date)!.push(s)
+      const day = roundDay(s)
+      if (day.slice(0, 7) !== month) continue
+      if (!map.has(day)) map.set(day, [])
+      map.get(day)!.push(s)
     }
     return map
-  }, [cal])
+  }, [cal, month])
+  // Napon belüli sorrend: reggeli kör, utána az esti indulású éjszakai
+  const slotOrder = (x: Shift) => (isNightRound(x) ? 1 : 0)
+  const slotName = (x: Shift): string => (!x.is_box ? '' : isNightRound(x) ? 'éjszakai' : 'reggeli')
 
   // Autó kategória-rangsora (a kategóriák sorrendje szerint; kategória nélkül a végén)
   const catRank = (cid: string | null) => {
@@ -212,9 +222,9 @@ export default function ShiftEditor() {
     return t
   }
   const pairOf = (date: string, carId: string): string => {
-    const ss = (shiftsByDay.get(date) ?? []).filter((x) => x.car_id === carId).sort((a, b) => (a.round ?? 1) - (b.round ?? 1))
+    const ss = (shiftsByDay.get(date) ?? []).filter((x) => x.car_id === carId).sort((a, b) => slotOrder(a) - slotOrder(b))
     if (ss.length === 0) return 'nincs beosztás'
-    return ss.map((s) => (ss.length > 1 ? `${s.round ?? 1}. kör: ${crewText(s)}` : crewText(s))).join(' · ')
+    return ss.map((s) => (slotName(s) ? `${slotName(s)}: ${crewText(s)}` : crewText(s))).join(' · ')
   }
 
   const dayNames = ['H', 'K', 'Sze', 'Cs', 'P', 'Szo', 'V']
@@ -225,7 +235,7 @@ export default function ShiftEditor() {
       .slice()
       .sort((a, b) => catRank(a.car_id) - catRank(b.car_id)
         || (carOf(a.car_id)?.plate ?? '').localeCompare(carOf(b.car_id)?.plate ?? '')
-        || (a.round ?? 1) - (b.round ?? 1))
+        || slotOrder(a) - slotOrder(b))
   }
   // A nap be nem osztott autóihoz / autó nélküli eseményekhez tartozó jelzők (összegezve)
   const restIconsOf = (date: string, ds: Shift[]) => {
@@ -302,8 +312,8 @@ export default function ShiftEditor() {
                 <div className="tiny" style={{ fontWeight: isToday ? 800 : 500 }}>{Number(date.slice(8, 10))}</div>
                 {ds.slice(0, 3).map((s, ci, arr) => {
                   const full = isFullCrew(s)
-                  const chipIcons = iconsOf(markers.get(`${date}|${s.car_id}`), 9)
-                  const label = (s.round === 2 ? '2.k ' : '') + (carFilter
+                  const chipIcons = iconsOf(markers.get(`${s.work_date}|${s.car_id}`), 9)
+                  const label = (s.is_box ? (isNightRound(s) ? 'éj ' : 're ') : '') + (carFilter
                     ? crewText(s).replace(' + ', '+')
                     : carOf(s.car_id)?.plate ?? '?')
                   const catBreak = ci > 0 && catRank(arr[ci - 1].car_id) !== catRank(s.car_id)
@@ -316,7 +326,7 @@ export default function ShiftEditor() {
                         background: full ? 'rgba(20,184,166,.22)' : 'rgba(234,179,8,.25)',
                         overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
                       }}
-                      title={`${carOf(s.car_id)?.plate ?? ''}${s.round === 2 ? ' (2. kör)' : ''}: ${nameOf[s.driver_id ?? ''] ?? '—'}${s.loader_id ? ` + ${nameOf[s.loader_id] ?? '—'}` : ''}${s.trainee_id ? ` + betanuló: ${nameOf[s.trainee_id] ?? '—'}` : ''}`}
+                      title={`${carOf(s.car_id)?.plate ?? ''}${slotName(s) ? ` (${slotName(s)} kör)` : ''}: ${nameOf[s.driver_id ?? ''] ?? '—'}${s.loader_id ? ` + ${nameOf[s.loader_id] ?? '—'}` : ''}${s.trainee_id ? ` + betanuló: ${nameOf[s.trainee_id] ?? '—'}` : ''}`}
                     >
                       {label}{chipIcons && <> {chipIcons}</>}
                     </div>
@@ -349,7 +359,7 @@ export default function ShiftEditor() {
           .slice()
           .sort((a, b) => catRank(a.car_id) - catRank(b.car_id)
             || (carOf(a.car_id)?.plate ?? '').localeCompare(carOf(b.car_id)?.plate ?? '')
-            || (a.round ?? 1) - (b.round ?? 1))
+            || slotOrder(a) - slotOrder(b))
         const inc = (cal.incidents ?? []).filter((i) => i.work_date === d && carOk(i.car_id))
         const iss = (cal.issues ?? []).filter((i) => localDateOf(i.created_at) === d && carOk(i.car_id))
         const cln = (cal.cleanings ?? []).filter((c) => c.work_date === d && carOk(c.car_id))
@@ -398,7 +408,7 @@ export default function ShiftEditor() {
               <div className="between" style={{ gap: 8 }}>
                 <span className="small" style={{ fontWeight: 700 }}>
                   <span className="tiny muted" style={{ fontWeight: 400 }}>{catName(x.car_id) ? `${catName(x.car_id)} · ` : ''}</span>
-                  <Icon name="truck" size={14} style={{ verticalAlign: -2 }} /> {plate(x.car_id)} {routeCode(x.route_id) && <span className="badge" style={{ fontSize: 10, padding: '0 6px' }}>{routeCode(x.route_id)} kör</span>} {x.round === 2 && <span className="badge primary" style={{ fontSize: 10, padding: '0 6px' }}>2. kör</span>} {iconsOf(markers.get(`${d}|${x.car_id}`), 12)}
+                  <Icon name="truck" size={14} style={{ verticalAlign: -2 }} /> {plate(x.car_id)} {routeCode(x.route_id) && <span className="badge" style={{ fontSize: 10, padding: '0 6px' }}>{routeCode(x.route_id)} kör</span>} {slotName(x) && <span className="badge primary" style={{ fontSize: 10, padding: '0 6px' }}>{slotName(x)}</span>} {iconsOf(markers.get(`${d}|${x.car_id}`), 12)}
                 </span>
                 <span className="small muted" style={{ textAlign: 'right' }}>
                   {nameOf[x.driver_id ?? ''] ?? '—'}

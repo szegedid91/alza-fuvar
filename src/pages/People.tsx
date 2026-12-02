@@ -16,7 +16,7 @@ import { compareToTeam, perPersonMetrics, type TeamInputs } from '../lib/teamSta
 import { carIssueStatusLabel, memberLabel, roleLabel, statusLabel, todayISO } from '../lib/labels'
 import { errMsg } from '../lib/errors'
 import { readPayBasis, savePayBasis } from '../lib/payBasis'
-import type { AdvanceBasis, XlResultLike } from '../lib/payroll'
+import { accountingView, type AdvanceBasis, type XlResultLike } from '../lib/payroll'
 import { advancesByMonth, attendance, buildMonthRows, carDays, dailyHours, departures, monthlyAvgHours, monthsOf, rateResolver, routeTempo, xlSeries, type PAdjustment, type PCheckin, type PEvent, type PShift, type PStopLog, type RateRow, type WsRate } from '../lib/personStats'
 import type { Enums } from '../lib/database.types'
 
@@ -54,9 +54,10 @@ export async function loadPerson(id: string, r: ReturnType<typeof rangeOf>) {
   const [prof, shifts, checkins, adj, fuel, inc, issues, clean, insp, sheets, logs, swaps, wsRates, hist, events, alarms, boxIssues, advAll, abs] = await Promise.all([
     supabase.from('profiles').select('id, full_name, email, phone, role, status, workspace_id, created_at, workspace:workspaces!profiles_workspace_id_fkey(name)').eq('id', id).maybeSingle(),
     fetchAll((f, t) => supabase.from('shifts').select('id, work_date, workspace_id, car_id, round, is_box, driver_id, loader_id, trainee_id, car:cars(plate, category:car_categories(box_sheet)), route:route_names(code, planned_start)')
-      .or(or).gte('work_date', r.start).lt('work_date', r.endExclusive).order('id').range(f, t)),
+      // az időszak UTÁNI nap is kell: annak az éjszakai köre még az időszak utolsó estéjén indul (lásd accountingView)
+      .or(or).gte('work_date', r.start).lte('work_date', r.endExclusive).order('id').range(f, t)),
     fetchAll((f, t) => supabase.from('check_ins').select('id, user_id, work_date, workspace_id, first_checked_in_at, checked_in_at, checked_out_at, outside_geofence, out_outside_geofence, prev_car_id, manual_checkin, inspection_waived_at')
-      .eq('user_id', id).gte('work_date', r.start).lt('work_date', r.endExclusive).order('id').range(f, t)),
+      .eq('user_id', id).gte('work_date', r.start).lte('work_date', r.endExclusive).order('id').range(f, t)),
     supabase.from('adjustments').select('type, amount, work_date, paid_on, reason').eq('user_id', id).gte('work_date', r.start).lt('work_date', r.endExclusive).order('work_date', { ascending: false }),
     supabase.from('fuel_logs').select('work_date, liters, amount, consumption, location, car:cars(plate)').eq('user_id', id).gte('work_date', r.start).lt('work_date', r.endExclusive).order('work_date', { ascending: false }),
     supabase.from('incidents').select('work_date, note, car:cars(plate)').eq('user_id', id).gte('work_date', r.start).lt('work_date', r.endExclusive).order('work_date', { ascending: false }),
@@ -124,13 +125,18 @@ type Raw = Awaited<ReturnType<typeof loadPerson>>
 
 // A betöltött adatokból az adatlap minden száma (tiszta számítás — az előző időszakra is ugyanez fut le)
 function compute(raw: Raw, range: { start: string; endExclusive: string }, basis: AdvanceBasis, today: string, id: string, showPay: boolean, trimMonths: boolean): PersonData {
-  const shifts: (PShift & { planned_start: string | null })[] = raw.shifts.map((s) => {
+  const allShifts: (PShift & { planned_start: string | null })[] = raw.shifts.map((s) => {
     const car = s.car as unknown as { plate: string; category: { box_sheet: boolean } | null } | null
     const route = s.route as unknown as { code: string; planned_start: string | null } | null
     return { work_date: s.work_date, workspace_id: s.workspace_id, car_id: s.car_id, round: s.round, is_box: s.is_box ?? !!car?.category?.box_sheet,
       driver_id: s.driver_id, loader_id: s.loader_id, trainee_id: s.trainee_id, plate: car?.plate ?? '?', route: route?.code ?? null, planned_start: route?.planned_start ?? null }
   })
-  const checkins = raw.checkins as (PCheckin & { manual_checkin: boolean | null; inspection_waived_at: string | null })[]
+  const allCheckins = raw.checkins as (PCheckin & { manual_checkin: boolean | null; inspection_waived_at: string | null })[]
+  // A munkanap szerinti mutatók (jelenlét, indulás, autók) az időszak munkanapjaiból számolnak;
+  // a BÉR az elszámolási nézetből: minden kör a saját naptári napján (az éjszakai az indulás estéjén)
+  const shifts = allShifts.filter((x) => x.work_date < range.endExclusive)
+  const checkins = allCheckins.filter((x) => x.work_date < range.endExclusive)
+  const pay = accountingView(allShifts, allCheckins, range)
   let months = monthsOf(range.start, range.endExclusive)
   if (trimMonths) {
     // „Minden”: az első olyan hónaptól, amelyikben van adat
@@ -144,7 +150,7 @@ function compute(raw: Raw, range: { start: string; endExclusive: string }, basis
   const stops = raw.sheets.flatMap((s) => (s.stops ?? []) as unknown as (Record<string, number | null> & { photos: { count: number }[] | null })[])
   const logs = raw.logs as PStopLog[]
   const tempo = routeTempo(logs)
-  const rows = buildMonthRows({ userId: id, months, basis, today, checkins, shifts, xlResults: raw.xl, adjustments: raw.adjustments as PAdjustment[], rateOf })
+  const rows = buildMonthRows({ userId: id, months, basis, today, checkins: pay.checkins, shifts: pay.shifts, xlResults: raw.xl, adjustments: raw.adjustments as PAdjustment[], rateOf })
   const xl = xlSeries(shifts, raw.xl, id, today)
   const problems = PROBLEM.map(([k, label]) => ({ label, value: stops.reduce((s, x) => s + Number(x[k] ?? 0), 0) })).sort((a, b) => b.value - a.value)
   const problemTotal = problems.reduce((s, x) => s + x.value, 0)

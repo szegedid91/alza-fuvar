@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
 import { fetchAll } from '../lib/fetchAll'
 import { useAuth } from '../context/AuthContext'
-import { monthRange, currentYm, buildDayComps, payForDay, payrollDays, xlPayOf, boxPayOf, type PayrollRow, type PayRole, type AdvanceBasis } from '../lib/payroll'
+import { monthRange, currentYm, buildDayComps, payForDay, payrollDays, xlPayOf, boxPayOf, accountingView, type PayrollRow, type PayRole, type AdvanceBasis } from '../lib/payroll'
 import { readPayBasis, savePayBasis } from '../lib/payBasis'
 import { formatHuf, isCrewRole, formatDate, formatDateTime, parseHuf, todayISO } from '../lib/labels'
 import { exportRowsToXlsx } from '../lib/export'
@@ -90,11 +90,11 @@ export default function Payroll() {
   const range = useMemo(() => monthRange(ym), [ym])
 
   const { data, isLoading, isError, error: loadError } = useQuery({
-    queryKey: ['payroll', ym, basis, today, 'v7'],
+    queryKey: ['payroll', ym, basis, today, 'v8'],
     queryFn: async () => {
       // admin minden tenantot lát; a hónap-szintű lekérdezések lapozva jönnek
       // (1000 sor felett is teljesek), és minden hiba dob — csonka adatból nem számolunk bért
-      const [profilesRes, workspacesRes, rateHistRes, checkins, shifts, adj, xlResults] = await Promise.all([
+      const [profilesRes, workspacesRes, rateHistRes, rawCheckins, rawShifts, adj, xlResults] = await Promise.all([
         // Státusz-szűrő NÉLKÜL: a hónap közben letiltott munkatársnak is jár a
         // ledolgozott napjaiért a bér — csak a bér nélküli inaktívakat hagyjuk ki lent
         supabase.from('profiles').select('*, workspace:workspaces!profiles_workspace_id_fkey(name)'),
@@ -104,10 +104,11 @@ export default function Payroll() {
         supabase.from('workspace_rate_history')
           .select('workspace_id, valid_from, driver_day_rate, loader_day_rate, trainee_day_rate, box_day_rate, box_trainee_day_rate, box_round2_day_rate, xl_bonus_over, xl_bonus_amount')
           .lte('valid_from', range.start).order('valid_from'),
+        // A hónap UTÁNI nap is kell (lte): annak az éjszakai köre a hónap utolsó estéjén indul, tehát ide számít
         fetchAll((f, t) => supabase.from('check_ins').select('user_id, work_date, workspace_id')
-          .gte('work_date', range.start).lt('work_date', range.endExclusive).order('id').range(f, t)),
+          .gte('work_date', range.start).lte('work_date', range.endExclusive).order('id').range(f, t)),
         fetchAll((f, t) => supabase.from('shifts').select('driver_id, loader_id, trainee_id, work_date, workspace_id, round, is_box, car_id, car:cars(category:car_categories(box_sheet))')
-          .gte('work_date', range.start).lt('work_date', range.endExclusive).order('id').range(f, t)),
+          .gte('work_date', range.start).lte('work_date', range.endExclusive).order('id').range(f, t)),
         fetchAll((f, t) => supabase.from('adjustments').select('user_id, type, amount, work_date, paid_on, reason')
           .gte('work_date', range.start).lt('work_date', range.endExclusive).order('id').range(f, t)),
         // XL sikerdíj: az autók napi sikeres címszámai
@@ -116,6 +117,9 @@ export default function Payroll() {
       ])
       if (profilesRes.error) throw profilesRes.error
       if (workspacesRes.error) throw workspacesRes.error
+      // ELSZÁMOLÁSI NÉZET: minden kör a saját naptári napján (a Box éjszakai köre az indulás estéjén) —
+      // hónapfordulón az esti indulású kör még ehhez a hónaphoz, a másnap reggeli már a következőhöz tartozik
+      const { shifts, checkins } = accountingView(rawShifts ?? [], rawCheckins ?? [], range)
       const profiles = profilesRes.data
       const workspaces = workspacesRes.data
 
@@ -181,8 +185,8 @@ export default function Payroll() {
             const d = payForDay(compByUserDay.get(`${p.id}|${date}`), r)
             if (d.driver != null) { driverDays++; driverPay += d.driver }
             if (d.loader != null) { loaderDays++; loaderPay += d.loader }
-            if (d.box != null) { boxDays++; boxPay += d.box }
-            if (d.box2 != null) { boxRound2Days++; boxRound2Pay += d.box2 }
+            if (d.box != null) { boxDays += d.boxUnits; boxPay += d.box }
+            if (d.box2 != null) { boxRound2Days += d.box2Units; boxRound2Pay += d.box2 }
             if (d.trainee != null) { traineeDays++; traineePay += d.trainee }
             if (d.boxTrainee != null) { boxTraineeDays++; boxTraineePay += d.boxTrainee }
             if (d.xlBonus != null) { xlBonusDays++; xlBonusPay += d.xlBonus }
@@ -223,8 +227,8 @@ export default function Payroll() {
     if (!data) return
     await exportRowsToXlsx(`ber_${ym}.xlsx`, `Bér ${ym}`, data.rows.map((r) => ({
       'Munkatárs': r.name, 'Munkaterület': r.workspace, 'Alap': basis === 'schedule' ? 'beosztás' : 'becsekkolás',
-      'XL sofőr nap': r.driverDays, 'XL rakodó nap': r.loaderDays, 'Box sofőr nap': r.boxDays, 'Box 2. kör': r.boxRound2Days, 'XL sikerdíjas nap': r.xlBonusDays ?? 0, 'XL betanuló nap': r.traineeDays, 'Box betanuló nap': r.boxTraineeDays, [basis === 'schedule' ? 'Beosztott nap' : 'Ledolgozott nap']: r.days,
-      'XL sofőr napidíj': r.driverRate, 'XL rakodó napidíj': r.loaderRate, 'Box 1. kör díj': r.boxRate, 'Box 2. kör díj': r.boxRound2Rate, 'XL betanuló napidíj': r.traineeRate, 'Box betanuló napidíj': r.boxTraineeRate, 'XL sikerdíj': r.xlBonusPay ?? 0, 'Alapbér': r.base,
+      'XL sofőr nap': r.driverDays, 'XL rakodó nap': r.loaderDays, 'Box kör (alapdíj)': r.boxDays, 'Box második kör': r.boxRound2Days, 'XL sikerdíjas nap': r.xlBonusDays ?? 0, 'XL betanuló nap': r.traineeDays, 'Box betanuló nap': r.boxTraineeDays, [basis === 'schedule' ? 'Beosztott nap' : 'Ledolgozott nap']: r.days,
+      'XL sofőr napidíj': r.driverRate, 'XL rakodó napidíj': r.loaderRate, 'Box kör díja': r.boxRate, 'Box második kör díja': r.boxRound2Rate, 'XL betanuló napidíj': r.traineeRate, 'Box betanuló napidíj': r.boxTraineeRate, 'XL sikerdíj': r.xlBonusPay ?? 0, 'Alapbér': r.base,
       'AlzaBox bér': boxPayOf(r), 'XL bér': xlPayOf(r),
       'Előleg': r.advances, 'Levonás': r.deductions, 'Fizetés': r.total,
     })))
@@ -465,8 +469,8 @@ function RateHistoryCard({ ws, currentYm: nowYm }: { ws: WorkspaceRate; currentY
       <div className="small" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '4px 16px' }}>
         <div className="between"><span className="muted row" style={{ gap: 4, whiteSpace: 'nowrap' }}><Icon name="truck" size={14} />XL sofőr/nap</span><span className="num">{formatHuf(ws.driver)}</span></div>
         <div className="between"><span className="muted row" style={{ gap: 4, whiteSpace: 'nowrap' }}><Icon name="package" size={14} />XL rakodó/nap</span><span className="num">{formatHuf(ws.loader)}</span></div>
-        <div className="between"><span className="muted row" style={{ gap: 4, whiteSpace: 'nowrap' }}><Icon name="car" size={14} />Box 1. kör/nap</span><span className="num">{formatHuf(ws.box)}</span></div>
-        <div className="between"><span className="muted row" style={{ gap: 4, whiteSpace: 'nowrap' }}><Icon name="repeat" size={14} />Box 2. kör (ráadás)</span><span className="num">{formatHuf(ws.box2)}</span></div>
+        <div className="between"><span className="muted row" style={{ gap: 4, whiteSpace: 'nowrap' }}><Icon name="car" size={14} />Box kör díja</span><span className="num">{formatHuf(ws.box)}</span></div>
+        <div className="between"><span className="muted row" style={{ gap: 4, whiteSpace: 'nowrap' }}><Icon name="repeat" size={14} />Box második kör</span><span className="num">{formatHuf(ws.box2)}</span></div>
         <div className="between"><span className="muted row" style={{ gap: 4, whiteSpace: 'nowrap' }}><Icon name="user" size={14} />XL betanuló/nap</span><span className="num">{formatHuf(ws.trainee)}</span></div>
         <div className="between"><span className="muted row" style={{ gap: 4, whiteSpace: 'nowrap' }}><Icon name="user" size={14} />Box betanuló/nap</span><span className="num">{formatHuf(ws.boxTrainee)}</span></div>
         <div className="between"><span className="muted row" style={{ gap: 4, whiteSpace: 'nowrap' }}><Icon name="trending-up" size={14} />XL sikerdíj</span><span className="num">{ws.xlBonus > 0 ? `${ws.xlBonusOver} cím felett +${formatHuf(ws.xlBonus)}` : 'nincs'}</span></div>
@@ -493,11 +497,11 @@ function RateHistoryCard({ ws, currentYm: nowYm }: { ws: WorkspaceRate; currentY
               <input className="input" inputMode="decimal" value={loader} onFocus={(e) => e.target.select()} onChange={(e) => setLoader(e.target.value)} placeholder="pl. 20 000" />
             </div>
             <div className="field">
-              <label>Box sofőr 1. kör napidíj (Ft)</label>
+              <label>Box kör díja (Ft) — egy éjszakai vagy egy reggeli körért</label>
               <input className="input" inputMode="decimal" value={box} onFocus={(e) => e.target.select()} onChange={(e) => setBox(e.target.value)} placeholder="pl. 22 000" />
             </div>
             <div className="field">
-              <label>Box 2. kör díja (Ft) — erre jön rá, ha aznap a 2. kört is viszi</label>
+              <label>Box második kör díja (Ft) — ha az éjszakai után a reggelit is ő viszi, a reggeliért ez jár</label>
               <input className="input" inputMode="decimal" value={box2} onFocus={(e) => e.target.select()} onChange={(e) => setBox2(e.target.value)} placeholder="pl. 10 000" />
             </div>
             <div className="field">
@@ -564,7 +568,7 @@ function RateHistoryCard({ ws, currentYm: nowYm }: { ws: WorkspaceRate; currentY
                       <span className="muted"> · </span>
                       <Icon name="package" size={14} style={{ verticalAlign: -2 }} /> {formatHuf(Number(r.loader_day_rate))}
                       {lPct && <span style={{ color: lPct.startsWith('+') ? 'var(--success)' : 'var(--danger)' }}> ({lPct})</span>}
-                      {Number(r.box_day_rate) > 0 && <><span className="muted"> · </span><Icon name="car" size={14} style={{ verticalAlign: -2 }} /> {formatHuf(Number(r.box_day_rate))}{Number(r.box_round2_day_rate) > 0 ? ` +${formatHuf(Number(r.box_round2_day_rate))} (2. kör)` : ''}</>}
+                      {Number(r.box_day_rate) > 0 && <><span className="muted"> · </span><Icon name="car" size={14} style={{ verticalAlign: -2 }} /> {formatHuf(Number(r.box_day_rate))}{Number(r.box_round2_day_rate) > 0 ? ` +${formatHuf(Number(r.box_round2_day_rate))} (második kör)` : ''}</>}
                       {Number(r.trainee_day_rate) > 0 && <><span className="muted"> · </span><Icon name="user" size={14} style={{ verticalAlign: -2 }} /> XL bet. {formatHuf(Number(r.trainee_day_rate))}</>}
                       {Number(r.box_trainee_day_rate) > 0 && <><span className="muted"> · </span><Icon name="user" size={14} style={{ verticalAlign: -2 }} /> Box bet. {formatHuf(Number(r.box_trainee_day_rate))}</>}
                       {Number(r.xl_bonus_amount) > 0 && <><span className="muted"> · </span><Icon name="trending-up" size={14} style={{ verticalAlign: -2 }} /> {r.xl_bonus_over} cím felett +{formatHuf(Number(r.xl_bonus_amount))}</>}
@@ -640,8 +644,8 @@ function PayrollCard({ row, ym, basis }: { row: PayrollRow; ym: string; basis: A
         {row.driverDays > 0 && <div className="between"><span className="muted">XL sofőrként</span><span>{row.driverDays} nap · {formatHuf(row.driverPay)}</span></div>}
         {row.loaderDays > 0 && <div className="between"><span className="muted">XL rakodóként</span><span>{row.loaderDays} nap · {formatHuf(row.loaderPay)}</span></div>}
         {(row.xlBonusDays ?? 0) > 0 && <div className="between"><span className="muted">XL sikerdíj</span><span>{row.xlBonusDays} nap · {formatHuf(row.xlBonusPay ?? 0)}</span></div>}
-        {row.boxDays > 0 && <div className="between"><span className="muted">Box sofőrként · 1. kör díj</span><span>{row.boxDays} nap · {formatHuf(row.boxPay)}</span></div>}
-        {row.boxRound2Days > 0 && <div className="between"><span className="muted">Box 2. körök</span><span>{row.boxRound2Days} db · {formatHuf(row.boxRound2Pay)}</span></div>}
+        {row.boxDays > 0 && <div className="between"><span className="muted">Box körök · alapdíj</span><span>{row.boxDays} db · {formatHuf(row.boxPay)}</span></div>}
+        {row.boxRound2Days > 0 && <div className="between"><span className="muted">Box második körök</span><span>{row.boxRound2Days} db · {formatHuf(row.boxRound2Pay)}</span></div>}
         {row.boxTraineeDays > 0 && <div className="between"><span className="muted">Box betanulóként</span><span>{row.boxTraineeDays} nap · {formatHuf(row.boxTraineePay)}</span></div>}
         {row.traineeDays > 0 && <div className="between"><span className="muted">XL betanulóként</span><span>{row.traineeDays} nap · {formatHuf(row.traineePay)}</span></div>}
         <div className="between"><span className="muted">{basis === 'schedule' ? 'Beosztott nap' : 'Ledolgozott nap'}</span><span>{row.days}</span></div>

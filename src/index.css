@@ -711,3 +711,7 @@ input[type='date'].input {
 .alert-rule { gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
 .alert-rule.on { border-color: var(--success); }
 .alert-rule.off { opacity: 0.75; }
+
+/* Heti beosztás: a Box-nap két helyének felirata (reggeli / éjszakai) és az összekötés nyila */
+.wk-slot-label { display: inline-flex; align-items: center; gap: 3px; font-size: 9px; font-weight: 700; color: var(--text-dim); white-space: nowrap; padding-left: 2px; }
+.wk-slot-link { color: var(--primary); }

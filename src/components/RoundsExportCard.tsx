@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
 import { fetchAll } from '../lib/fetchAll'
 import { useWorkspace } from '../context/WorkspaceContext'
-import { monthRange } from '../lib/payroll'
+import { monthRange, roundDay } from '../lib/payroll'
 import { monthTitle } from '../lib/calendar'
 import { buildRoundsTable, exportRoundsXlsx, type RoundShift } from '../lib/roundsExport'
 import { toast } from '../lib/toast'
@@ -13,7 +13,7 @@ import Icon from './Icon'
 const PREFIX_KEY = 'alza-rounds-prefix'
 
 // Napi járatszám a megbízó táblájának formátumában: útvonalanként, naponként
-// DPO db (éjszakai indulás = 1. kör) és SD db (same day, 5:30-as indulás = 2. kör).
+// DPO db (éjszakai indulás = 1. kör, az INDULÁS ESTÉJÉNEK napján) és SD db (same day, 5:30-as indulás = 2. kör).
 // Forrás: a beosztás járatos sorai (ki melyik járatot melyik körben vitte).
 export default function RoundsExportCard({ ym }: { ym: string }) {
   const { currentWorkspaceId, currentWorkspace } = useWorkspace()
@@ -22,21 +22,22 @@ export default function RoundsExportCard({ ym }: { ym: string }) {
   const range = useMemo(() => monthRange(ym), [ym])
 
   const { data, isError, error } = useQuery({
-    queryKey: ['rounds-export', currentWorkspaceId, ym],
+    queryKey: ['rounds-export', 'v2', currentWorkspaceId, ym],
     enabled: !!currentWorkspaceId,
     queryFn: async () => {
       const ws = currentWorkspaceId!
       const [routesRes, shifts] = await Promise.all([
         supabase.from('route_names').select('id, code, active, is_relief').eq('workspace_id', ws),
         fetchAll((f, t) => supabase.from('shifts').select('work_date, round, route_id, driver_id, loader_id, is_box, car:cars(category:car_categories(box_sheet))')
-          .eq('workspace_id', ws).gte('work_date', range.start).lt('work_date', range.endExclusive).order('id').range(f, t)),
+          // a hónap utáni nap is kell: annak az éjszakai (DPO) köre a hónap utolsó estéjén indul
+          .eq('workspace_id', ws).gte('work_date', range.start).lte('work_date', range.endExclusive).order('id').range(f, t)),
       ])
       if (routesRes.error) throw routesRes.error
-      const rows: RoundShift[] = (shifts ?? []).map((s) => ({
-        work_date: s.work_date, round: s.round, route_id: s.route_id,
-        staffed: !!(s.driver_id || s.loader_id),
-        isBox: s.is_box ?? !!(s.car as unknown as { category: { box_sheet: boolean } | null } | null)?.category?.box_sheet,
-      }))
+      // Minden kör a SAJÁT naptári napján: a DPO (éjszakai) az indulás estéjén, az SD (reggeli) a reggel napján
+      const rows: RoundShift[] = (shifts ?? []).map((s) => {
+        const isBox = s.is_box ?? !!(s.car as unknown as { category: { box_sheet: boolean } | null } | null)?.category?.box_sheet
+        return { work_date: roundDay({ ...s, is_box: isBox, trainee_id: null }), round: s.round, route_id: s.route_id, staffed: !!(s.driver_id || s.loader_id), isBox }
+      })
       return { routes: routesRes.data ?? [], shifts: rows }
     },
   })
@@ -61,7 +62,7 @@ export default function RoundsExportCard({ ym }: { ym: string }) {
     <div className="card stack">
       <div className="card-title" style={{ margin: 0 }}><Icon name="map" />Napi járatszám — {monthTitle(ym)}</div>
       <p className="tiny muted" style={{ margin: 0 }}>
-        Útvonalanként és naponként hány kör ment: <strong>DPO</strong> = 1. kör (éjszakai indulás), <strong>SD</strong> = 2. kör (same day, 5:30-as indulás).
+        Útvonalanként és naponként hány kör ment: <strong>DPO</strong> = éjszakai kör, az indulás estéjének napján; <strong>SD</strong> = reggeli kör (same day, 5:30-as indulás), a reggel napján.
         A beosztás járatos soraiból számol; a letöltött Excel a megbízó táblájának elrendezését követi (km nélkül), formázva: színes fejléc, árnyalt hétvégék, kiemelt összesítők.
       </p>
       {isError && <div className="alert error">A járatszám nem tölthető be: {errMsg(error, 'ismeretlen hiba')}</div>}
