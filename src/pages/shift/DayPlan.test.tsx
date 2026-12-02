@@ -97,7 +97,7 @@ describe('DayPlan — napi beosztás járatonként', () => {
     db.shifts = [row('x1', '2026-12-01', 1, 'm', null, false)]
     await mount()
     expect(badges()).toEqual(['R', 'G'])
-    expect([...host.querySelectorAll('.dp-plate')].map((e) => e.textContent)).toEqual(['XL-001'])
+    expect([...host.querySelectorAll('.dp-plate')].map((e) => e.firstChild?.textContent)).toEqual(['XL-001'])
     expect(message()).toBe('')
   })
 
@@ -138,5 +138,21 @@ describe('DayPlan — napi beosztás járatonként', () => {
     await settle()
     expect(saved('b1', 1)).toBeUndefined()
     expect(saved('b1', 2)).toBeUndefined()
+  })
+
+  it('a kézzel hozzáadott üres sor és az üres XL autó levehető a listáról', async () => {
+    db.shifts = [row('x1', '2026-12-01', 1, 'm', null, false)]
+    await mount()
+    const click = (el: Element | null | undefined) => act(async () => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    const button = (text: string) => [...host.querySelectorAll('button')].find((b) => (b.textContent ?? '').includes(text))
+    await click(button('Még egy sor'))
+    expect(badges()).toEqual(['R', 'G', '–'])
+    await click(button('sor levétele'))
+    expect(badges()).toEqual(['R', 'G'])
+    // a szokásos (üres) XL autó levétele
+    expect(host.querySelectorAll('.dp-plate').length).toBe(1)
+    await click(host.querySelector('.dp-x'))
+    expect(host.querySelectorAll('.dp-plate').length).toBe(0)
+    expect(db.shifts.length).toBe(1) // adat nem változott
   })
 })

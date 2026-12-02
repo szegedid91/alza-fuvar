@@ -49,8 +49,10 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [extraRows, setExtraRows] = useState(0)
   const [addedXl, setAddedXl] = useState<string[]>([])
+  // a listáról levett (üres) XL autók — csak erre a megnyitásra; ha van rajta beosztás, úgyis látszik
+  const [hiddenXl, setHiddenXl] = useState<string[]>([])
   const [traineeMode, setTraineeMode] = useState(false)
-  useEffect(() => { setExtraRows(0); setAddedXl([]); setError(null) }, [day])
+  useEffect(() => { setExtraRows(0); setAddedXl([]); setHiddenXl([]); setError(null) }, [day])
 
   useRealtimeInvalidate(currentWorkspaceId, ['shifts'], [['shift-day']])
   // A nap sorai + az előző három hét (ebből jön: ki melyik autóval szokott menni, a járat-párok, a szokásos XL autók)
@@ -110,10 +112,12 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
     for (const s of dayRows) if (!s.is_box) ids.add(s.car_id)
     // ami ma Box-ban megy (vegyes autó), az nem XL sor
     for (const s of dayRows) if (s.is_box) ids.delete(s.car_id)
-    return [...ids].filter((id) => { const c = carById.get(id); return !!c && (c.active || dayRows.some((s) => s.car_id === id)) })
+    return [...ids].filter((id) => { const c = carById.get(id); const used = dayRows.some((s) => s.car_id === id); return !!c && (used || (c.active && !hiddenXl.includes(id))) })
       .sort((a, b) => plateOf(a).localeCompare(plateOf(b)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recent, dayRows, addedXl, carById, day])
+  }, [recent, dayRows, addedXl, hiddenXl, carById, day])
+  // Üres XL autó levétele a listáról (a tévedésből hozzáadott vagy aznap nem használt autó)
+  const hideXl = (carId: string) => { setAddedXl((p) => p.filter((x) => x !== carId)); setHiddenXl((p) => [...p.filter((x) => x !== carId), carId]) }
   const xlRow = (carId: string) => dayRows.find((s) => s.car_id === carId && !s.is_box && (s.round ?? 1) === 1)
 
   // Ugyanaz az ember EGYSZERRE több autón → piros keret (az éjszakai és a reggeli kör között lehet autót váltani)
@@ -255,7 +259,10 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
           const crew = isMixed(carId) ? 2 : crewOf(carId)
           return (
             <div key={carId} className="dp-row" style={{ opacity: b ? 0.6 : 1 }}>
-              <div className="dp-plate">{plateOf(carId)}</div>
+              <div className="dp-plate">
+                {plateOf(carId)}
+                {!s && <button type="button" className="dp-x" title="Autó levétele a listáról (üres sor)" aria-label={`${plateOf(carId)} levétele a listáról`} onClick={() => hideXl(carId)}><Icon name="x" size={13} />levétel</button>}
+              </div>
               <div className="dp-fields">
                 {picker(s?.driver_id, 'Sofőr', b, (id) => void editXl(carId, 'driver_id', id))}
                 {(crew === 2 || s?.loader_id) && picker(s?.loader_id, 'Rakodó', b, (id) => void editXl(carId, 'loader_id', id))}
@@ -264,7 +271,7 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
             </div>
           )
         })}
-        <select className="select dp-add" value="" onChange={(e) => { if (e.target.value) setAddedXl((p) => [...p, e.target.value]) }}>
+        <select className="select dp-add" value="" onChange={(e) => { const id = e.target.value; if (id) { setHiddenXl((p) => p.filter((x) => x !== id)); setAddedXl((p) => [...p.filter((x) => x !== id), id]) } }}>
           <option value="">+ XL autó hozzáadása…</option>
           {groupByCategory((cars ?? []).filter((c) => c.active && !isBoxCar(c.id) && !xlCarIds.includes(c.id) && !dayRows.some((s) => s.car_id === c.id)), categories).map((g) => (
             <optgroup key={g.name} label={g.name}>{g.cars.map((c) => <option key={c.id} value={c.id}>{c.plate}{c.label ? ` · ${c.label}` : ''}</option>)}</optgroup>
@@ -304,6 +311,12 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
                     <label title="Betanuló"><Icon name="user" size={14} /><span className="dp-lbl">Betanuló</span></label>
                     {picker(trainee, 'Betanuló', b, (id) => void editTrainee(row, id), n ? 'night' : 'day')}
                     <span />
+                  </div>
+                )}
+                {/* a kézzel hozzáadott, még üres sor levehető */}
+                {!row.carId && row.key.startsWith('extra-') && (
+                  <div className="dp-foot" style={{ justifyContent: 'flex-end' }}>
+                    <button type="button" className="link-btn tiny" onClick={() => setExtraRows((x) => Math.max(0, x - 1))}>sor levétele</button>
                   </div>
                 )}
                 {row.carId && (
