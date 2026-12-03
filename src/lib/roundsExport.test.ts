@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildRoundsTable, roundsSheetModel, daysOfMonth, excelSerial, NO_ROUTE_LABEL, type RoundShift } from './roundsExport'
+import { buildRoundsTable, roundsSheetModel, roundsStyledSheet, roundsBlocks, planKmResolver, planValidFrom, daysOfMonth, excelSerial, NO_ROUTE_LABEL, type RoundShift } from './roundsExport'
 
 const routes = [
   { id: 'r', code: 'R', active: true, is_relief: false },
@@ -66,5 +66,70 @@ describe('roundsSheetModel — a minta elrendezése (B2-től, naponként DPO/SD 
   })
   it('hónaphossz: február 28 nap', () => {
     expect(daysOfMonth('2026-02')).toHaveLength(28)
+  })
+})
+
+describe('KM blokk — a járat aznap érvényes terv szerinti hossza (a megbízó novemberi táblája szerint)', () => {
+  // a feltöltött tervek: a fájl nevében álló dátumtól érvényesek, nem a feltöltés pillanatától
+  const versions = [
+    { route_id: 'g', source: 'első betöltés', imported_at: '2026-10-28T13:42:00Z', plan_km: null },
+    { route_id: 'g', source: 'Utod 26-10-30.xlsx', imported_at: '2026-10-30T13:37:00Z', plan_km: '153.24' },
+    { route_id: 'g', source: 'Utod 26-11-27.xlsx', imported_at: '2026-11-26T15:47:00Z', plan_km: '155.248' },
+    { route_id: 'r', source: 'Utod 26-10-30.xlsx', imported_at: '2026-10-30T13:37:00Z', plan_km: 78.13 },
+    { route_id: 'r', source: 'Utod 26-11-13.xlsx', imported_at: '2026-11-13T07:37:00Z', plan_km: 54.34 },
+  ]
+  const kmOf = planKmResolver(versions)
+  it('a terv a fájlnév dátumától él; korábbi napra a legkorábbi ismert km', () => {
+    expect(planValidFrom(versions[2])).toBe('2026-11-27')
+    expect(kmOf('g', '2026-11-26')).toBe(153.24) // 11.26-án töltötték fel, de csak 27-től érvényes
+    expect(kmOf('g', '2026-11-27')).toBe(155.248)
+    expect(kmOf('r', '2026-11-12')).toBe(78.13)
+    expect(kmOf('r', '2026-11-13')).toBe(54.34)
+    expect(kmOf('g', '2026-10-01')).toBe(153.24)
+    expect(kmOf('i', '2026-11-13')).toBeNull()
+  })
+  const shifts = [
+    sh('2026-11-12', 'r', 1), sh('2026-11-12', 'r', 2), sh('2026-11-13', 'r', 1), sh('2026-11-13', 'r', 2),
+    sh('2026-11-26', 'g', 1), sh('2026-11-27', 'g', 1), sh('2026-11-27', 'g', 2), sh('2026-11-27', 'i', 1),
+  ]
+  const t = buildRoundsTable('2026-11', routes, shifts, 'Budapest', kmOf)
+  it('km a körök után, üres ahol nem ment kör vagy nincs km-adat', () => {
+    const g = t.rows[0], i = t.rows[1], r = t.rows[2]
+    expect([r.dpoKm[11], r.sdKm[11], r.dpoKm[12], r.sdKm[12]]).toEqual([78.13, 78.13, 54.34, 54.34])
+    expect([g.dpoKm[25], g.sdKm[25], g.dpoKm[26], g.sdKm[26]]).toEqual([153.24, null, 155.248, 155.248])
+    expect(i.dpoKm[26]).toBeNull() // az I járathoz nincs feltöltött terv
+    expect([r.dpoKmTotal, r.sdKmTotal]).toEqual([132.47, 132.47])
+    expect([t.dpoKmTotal, t.sdKmTotal, t.hasKm]).toEqual([440.958, 287.718, true])
+  })
+  it('a lapon a KM blokk a darabszámok alatt van, ugyanazzal az elrendezéssel és képletekkel', () => {
+    const blocks = roundsBlocks(t)
+    expect(blocks).toEqual([{ kind: 'db', top: 2, first: 4, last: 6, sumRow: 7 }, { kind: 'km', top: 9, first: 11, last: 13, sumRow: 14 }])
+    const m = roundsSheetModel(t)
+    expect(m.cells.B9).toMatchObject({ v: 'KM' })
+    expect(m.cells.B10).toMatchObject({ v: 'Útvonalak' })
+    expect(m.cells.C10).toMatchObject({ v: 'DPO km' })
+    expect(m.cells.D10).toMatchObject({ v: 'SD km' })
+    expect(m.cells.C9).toMatchObject({ v: excelSerial('2026-11-01'), t: 'n' })
+    expect(m.cells.B11).toMatchObject({ v: 'Budapest G' })
+    // 11.27 = a 27. nap: BC / BD oszlop
+    expect(m.cells.BC11).toMatchObject({ v: 155.248, z: '0.00' })
+    expect(m.cells.BA11).toMatchObject({ v: 153.24 })
+    expect(m.cells.BB11).toBeUndefined() // 11.26-án nem volt reggeli G kör
+    expect(m.cells.BK11.f).toMatch(/^SUM\(C11,E11,/)
+    expect(m.cells.BK14).toMatchObject({ v: 440.958 })
+    expect(m.cells.BC14.f).toBe('IF(SUM(BC11:BC13)=0,"",SUM(BC11:BC13))')
+    expect(m.merges).toContain('C9:D9')
+    expect(m.ref).toBe('A1:BL14')
+    // a formázott lapon is megvan, a darabszám-blokk érintetlen
+    const x = roundsStyledSheet(t, 'cím')
+    expect(x.cells.B9.v).toBe('KM')
+    expect(x.cells.BC11.s?.numFmt).toBe('0.00')
+    expect(x.cells.B2.v).toBe('Db')
+  })
+  it('km-adat nélkül nincs KM blokk (a tábla a régi marad)', () => {
+    const plain = buildRoundsTable('2026-11', routes, shifts, 'Budapest')
+    expect(plain.hasKm).toBe(false)
+    expect(roundsBlocks(plain)).toHaveLength(1)
+    expect(roundsSheetModel(plain).ref).toBe('A1:BL7')
   })
 })
