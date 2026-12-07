@@ -18,9 +18,9 @@ export function crewDayCounts(shifts: CrewShiftLike[], members: CrewMemberLike[]
       if (uid === s.trainee_id) u.trainee.add(s.work_date)
     }
   }
-  // Minden nem-admin/nem-menedzser tag felsorolva (0 nappal is); vezető csak ha be van osztva
+  // Csak az szerepel, akinek az időszakban van legalább egy beosztott napja (a 0 napos sorok csak a listát nyújtanák)
   return members
-    .filter((m) => (m.role !== 'admin' && m.role !== 'manager') || (byUser.get(m.id)?.all.size ?? 0) > 0)
+    .filter((m) => (byUser.get(m.id)?.all.size ?? 0) > 0)
     .map((m) => {
       const u = byUser.get(m.id)
       return { id: m.id, name: m.full_name || m.email || '—', count: u?.all.size ?? 0, box: u?.box.size ?? 0, xl: u?.xl.size ?? 0, trainee: u?.trainee.size ?? 0 }

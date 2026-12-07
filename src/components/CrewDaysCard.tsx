@@ -6,7 +6,7 @@ export default function CrewDaysCard({ title, rows }: { title: string; rows: Cre
   return (
     <div className="card stack">
       <div className="card-title"><Icon name="users" />{title}</div>
-      {rows.length === 0 && <div className="tiny muted">Nincs munkatárs ezen a munkaterületen.</div>}
+      {rows.length === 0 && <div className="tiny muted">Ebben az időszakban még senki nincs beosztva.</div>}
       <div className="tiny muted">Box = AlzaBox-szállító autón, XL = XL-es autón beosztott napok; az összes a különböző napok száma. Bet. = betanulóként beosztott napok (az összesben benne vannak).</div>
       {/* Az elrendezés a KÁRTYA szélességétől függ (index.css, .crew-days), nem az egyes sorok tartalmától — így minden sor
           egyforma: keskenyen (telefon) a jelvények a név alatt, szélesebben a név mellett, nagy képernyőn két oszlopban.

@@ -15,11 +15,13 @@ describe('crewDayCounts', () => {
       { work_date: '2026-11-12', car_id: 'xl', driver_id: 'm', loader_id: null, trainee_id: null },
     ], members, isBox)
     expect(r.map((x) => [x.name, x.count, x.box, x.xl, x.trainee])).toEqual([
-      ['Anna', 2, 2, 1, 1], ['Béla', 2, 2, 0, 0], ['Manó', 1, 0, 1, 0], ['z@x.hu', 0, 0, 0, 0],
+      ['Anna', 2, 2, 1, 1], ['Béla', 2, 2, 0, 0], ['Manó', 1, 0, 1, 0],
     ])
   })
-  it('a vezető csak beosztva látszik', () => {
-    expect(crewDayCounts([], members, isBox).map((x) => x.name)).toEqual(['Anna', 'Béla', 'z@x.hu'])
+  it('akinek az időszakban nincs beosztott napja, nem szerepel (se munkatárs, se vezető)', () => {
+    expect(crewDayCounts([], members, isBox)).toEqual([])
+    const r = crewDayCounts([{ work_date: '2026-11-10', car_id: 'xl', driver_id: 'z', loader_id: null, trainee_id: null }], members, isBox)
+    expect(r.map((x) => [x.name, x.count])).toEqual([['z@x.hu', 1]])
   })
 })
 
