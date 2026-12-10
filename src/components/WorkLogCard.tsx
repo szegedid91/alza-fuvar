@@ -4,14 +4,14 @@ import { supabase } from '../lib/supabase'
 import { fetchAll } from '../lib/fetchAll'
 import { useWorkspace } from '../context/WorkspaceContext'
 import { monthRange } from '../lib/payroll'
-import { addDays } from '../lib/calendar'
+import { addDays, monthTitle } from '../lib/calendar'
 import { resolveNames } from '../lib/names'
 import { todayISO } from '../lib/labels'
 import { exportRowsToXlsx } from '../lib/export'
 import { toast } from '../lib/toast'
 import { errMsg } from '../lib/errors'
 import {
-  ROLE_LABEL, filterWorkLog, sortWorkLog, workLogByDay, workLogByPerson, workLogDayLabel, workLogExportRows, workLogRows, workLogSummary,
+  AREA_LABEL, ROLE_LABEL, filterWorkLog, sortWorkLog, workLogByDay, workLogByPerson, workLogCalendar, workLogDayLabel, workLogExportRows, workLogRows, workLogSummary,
   type AreaFilter, type WorkArea, type WorkLogRow, type WorkLogShift,
 } from '../lib/workLog'
 import Icon from './Icon'
@@ -23,6 +23,7 @@ const AREA_CLASS: Record<WorkArea, string> = { xl: 'xl', night: 'night', morning
 const AREA_HEAD: Record<WorkArea, string> = { xl: 'XL', night: 'Box · éjszakai kör', morning: 'Box · reggeli kör' }
 const AREA_SHORT: Record<WorkArea, string> = { xl: 'XL', night: 'Éjszakai', morning: 'Reggeli' }
 const WEEKDAYS = ['V', 'H', 'K', 'Sze', 'Cs', 'P', 'Szo']
+const WEEKDAYS_MON = ['H', 'K', 'Sze', 'Cs', 'P', 'Szo', 'V']
 // '2026-11-29' → '11.29. V'
 function shortDay(day: string): string {
   const [y, m, d] = day.split('-').map(Number)
@@ -50,11 +51,14 @@ export default function WorkLogCard({ ym }: { ym: string }) {
   const [carId, setCarId] = useState('')
   const [shown, setShown] = useState(DAYS_PAGE)
   const [view, setView] = useState<View>('days')
+  // egy emberre szűrve: naptár (alap) vagy lista; a naptárban kijelölt nap részletei alul
+  const [personView, setPersonView] = useState<'cal' | 'list'>('cal')
+  const [selDay, setSelDay] = useState('')
   const [busy, setBusy] = useState(false)
 
   // a lap hónap-léptetője ezt a kártyát is viszi (az időszak utána kézzel szűkíthető)
   useEffect(() => { const r = defaultRange(ym, today); setFrom(r.from); setTo(r.to) }, [ym, today])
-  useEffect(() => { setShown(DAYS_PAGE) }, [from, to, userId, area, routeId, carId])
+  useEffect(() => { setShown(DAYS_PAGE); setSelDay('') }, [from, to, userId, area, routeId, carId])
 
   const valid = !!from && !!to && from <= to
   const { data, isError, error, isLoading } = useQuery({
@@ -121,6 +125,8 @@ export default function WorkLogCard({ ym }: { ym: string }) {
     const rank = new Map([...data.routes].sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999) || a.code.localeCompare(b.code, 'hu')).map((r, i) => [r.id, i]))
     return workLogByDay(list, { nameOf: (id) => names[id] ?? '—', plateOf: (id) => plates[id] ?? '—', routeRank: (id) => (id ? rank.get(id) ?? 998 : 999) })
   }, [data, list])
+  const calendar = useMemo(() => (userId ? workLogCalendar(list, from, to) : []), [userId, list, from, to])
+  const selRows = useMemo(() => (selDay ? sortWorkLog(list.filter((r) => r.day === selDay), () => '') : []), [list, selDay])
   const people = useMemo(() => {
     const names = data?.names ?? {}
     return workLogByPerson(list, (id) => names[id] ?? '—')
@@ -207,7 +213,12 @@ export default function WorkLogCard({ ym }: { ym: string }) {
                 <button type="button" className={view === 'days' ? 'active' : ''} onClick={() => setView('days')}><Icon name="calendar" size={16} />Naponként</button>
                 <button type="button" className={view === 'people' ? 'active' : ''} onClick={() => setView('people')}><Icon name="users" size={16} />Emberenként</button>
               </div>
-            ) : <strong className="small">{nameOf(userId)} napjai</strong>}
+            ) : (
+              <div className="tabs compact" style={{ margin: 0, flex: '1 1 220px', maxWidth: 380 }}>
+                <button type="button" className={personView === 'cal' ? 'active' : ''} onClick={() => setPersonView('cal')}><Icon name="calendar" size={16} />Naptár</button>
+                <button type="button" className={personView === 'list' ? 'active' : ''} onClick={() => setPersonView('list')}><Icon name="file-text" size={16} />Lista</button>
+              </div>
+            )}
             {filtered && <button type="button" className="btn ghost sm auto" onClick={() => { setUserId(''); setArea(''); setRouteId(''); setCarId('') }}><Icon name="x" />Szűrők törlése</button>}
           </div>
 
@@ -223,7 +234,7 @@ export default function WorkLogCard({ ym }: { ym: string }) {
                 <button key={p.userId} type="button" className="wl-person" onClick={() => setUserId(p.userId)} title="Napjai részletesen">
                   <span className="wl-name">{p.name}</span>
                   <span className={p.xl > 0 ? 'num wl-c-xl' : 'muted'}>{p.xl || '–'}</span>
-                  <span className={p.night > 0 ? 'num wl-c-box' : 'muted'}>{p.night || '–'}</span>
+                  <span className={p.night > 0 ? 'num wl-c-night' : 'muted'}>{p.night || '–'}</span>
                   <span className={p.morning > 0 ? 'num wl-c-box' : 'muted'}>{p.morning || '–'}</span>
                   <span className="num">{p.days}</span>
                   <Icon name="chevron-right" size={16} />
@@ -232,13 +243,65 @@ export default function WorkLogCard({ ym }: { ym: string }) {
             </div>
           )}
 
-          {/* Egy ember: soronként egy nap / kör */}
-          {userId && list.length > 0 && (
+          {/* Egy ember, naptár: egy hónap egy rács — naponta a körök jelölve; koppintásra a nap részletei */}
+          {userId && personView === 'cal' && list.length > 0 && (
+            <>
+              <div className="wl-legend tiny muted">
+                <span><i className="wl-pill wl-p-morning">G</i>reggeli kör</span>
+                <span><i className="wl-pill wl-p-xl">XL</i>XL nap</span>
+                <span><i className="wl-pill wl-p-night">G</i>éjszakai kör</span>
+                <span>A betű a járat.</span>
+              </div>
+              <div className="wl-cals">
+                {calendar.map((m) => (
+                  <div key={m.ym} className="wl-cal">
+                    <div className="wl-cal-title">{nameOf(userId)} <span className="muted" style={{ fontWeight: 600 }}>· {monthTitle(m.ym)}</span></div>
+                    <div className="wl-cal-grid wl-cal-dow">{WEEKDAYS_MON.map((d) => <span key={d}>{d}</span>)}</div>
+                    {m.weeks.map((w, wi) => (
+                      <div key={wi} className="wl-cal-grid">
+                        {w.map((c, ci) => {
+                          if (!c) return <span key={ci} className="wl-cell wl-cell-empty" />
+                          const has = c.items.length > 0
+                          return (
+                            <button key={c.day} type="button" disabled={!has}
+                              className={`wl-cell${c.inRange ? '' : ' wl-cell-out'}${has ? ' wl-cell-on' : ''}${c.day === today ? ' wl-cell-today' : ''}${c.day === selDay ? ' wl-cell-sel' : ''}`}
+                              aria-label={`${workLogDayLabel(c.day)}${has ? ': ' + c.items.map((r) => `${AREA_LABEL[r.area]}${r.routeId ? ' ' + routeOf(r.routeId) : ''}`).join(', ') : ''}`}
+                              onClick={() => setSelDay(c.day === selDay ? '' : c.day)}>
+                              <span className="wl-cell-num">{Number(c.day.slice(8))}</span>
+                              {c.items.map((r) => (
+                                <i key={`${r.area}|${r.carId}|${r.role}`} className={`wl-pill wl-p-${r.area}${r.day > today ? ' wl-p-future' : ''}`}>
+                                  {r.area === 'xl' ? 'XL' : routeOf(r.routeId) || '?'}{r.role === 'trainee' ? '*' : ''}
+                                </i>
+                              ))}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+              {selDay && selRows.length > 0 ? (
+                <div className="wl-daydetail">
+                  <strong className="small">{workLogDayLabel(selDay)}</strong>
+                  {selRows.map((r) => (
+                    <div key={`${r.area}|${r.carId}|${r.role}`} className="wl-line">
+                      <span className={`badge wl-b-${r.area}`}>{AREA_LABEL[r.area]}{r.routeId ? ` · ${routeOf(r.routeId)}` : ''}</span>
+                      <span className="tiny muted wl-end">{ROLE_LABEL[r.role]} · {plateOf(r.carId)}{noCheck(r) ? ' · nincs csekk' : ''}{r.day > today ? ' · beosztva' : ''}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : <div className="tiny muted">Koppints egy napra: járat, autó, szerep.{list.some((r) => r.role === 'trainee') ? ' A csillag betanuló napot jelöl.' : ''}</div>}
+            </>
+          )}
+
+          {/* Egy ember, lista: soronként egy nap / kör */}
+          {userId && personView === 'list' && list.length > 0 && (
             <div className="wl-table">
               {list.map((r, i) => (
-                <div key={`${r.day}|${r.area}|${r.carId}|${r.role}`} className="wl-line">
+                <div key={`${r.day}|${r.area}|${r.carId}|${r.role}`} className="wl-line wl-line-dated">
                   <span className="wl-date">{i > 0 && list[i - 1].day === r.day ? '' : shortDay(r.day)}</span>
-                  <span className={`badge ${r.area === 'xl' ? 'success' : 'warning'}`}>{AREA_SHORT[r.area]}{r.routeId ? ` · ${routeOf(r.routeId)}` : ''}</span>
+                  <span className={`badge wl-b-${r.area}`}>{AREA_SHORT[r.area]}{r.routeId ? ` · ${routeOf(r.routeId)}` : ''}</span>
                   <span className="tiny muted wl-end">{r.role !== 'driver' ? `${ROLE_LABEL[r.role]} · ` : ''}{plateOf(r.carId)}{noCheck(r) ? ' · nincs csekk' : ''}{r.day > today ? ' · beosztva' : ''}</span>
                 </div>
               ))}

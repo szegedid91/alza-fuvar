@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { workLogRows, filterWorkLog, sortWorkLog, workLogSummary, workLogExportRows, workLogDayLabel, workLogByDay, workLogByPerson, type WorkLogShift } from './workLog'
+import { workLogRows, filterWorkLog, sortWorkLog, workLogSummary, workLogExportRows, workLogDayLabel, workLogByDay, workLogByPerson, workLogCalendar, type WorkLogShift } from './workLog'
 
 const sh = (work_date: string, car_id: string, round: number, is_box: boolean, driver_id: string | null, o: Partial<WorkLogShift> = {}): WorkLogShift =>
   ({ work_date, car_id, round, is_box, driver_id, loader_id: null, trainee_id: null, route_id: null, ...o })
@@ -93,5 +93,31 @@ describe('workLogByDay / workLogByPerson — áttekinthető nézetek', () => {
       { userId: 'b', name: 'Béla', days: 1, xl: 1, night: 0, morning: 1 },
       { userId: 't', name: 'Tamás', days: 1, xl: 0, night: 0, morning: 1 },
     ])
+  })
+})
+
+describe('workLogCalendar — egy ember naptára', () => {
+  const anna = workLogRows([
+    ...shifts,
+    sh('2026-12-01', 'xl1', 1, false, 'a'), // 12.01: XL nappal, este indul az éjszakai kör
+  ]).filter((r) => r.userId === 'a')
+  it('hónaponként hétfő-kezdésű rács; a napon belül időrendben (reggeli, XL, éjszakai)', () => {
+    const cal = workLogCalendar(anna, '2026-12-01', '2026-12-31')
+    expect(cal.map((m) => m.ym)).toEqual(['2026-12'])
+    expect(cal[0].weeks).toHaveLength(5)
+    // 2026.12.01 kedd: az első hét hétfője üres
+    expect(cal[0].weeks[0][0]).toBeNull()
+    expect(cal[0].weeks[0][1]).toMatchObject({ day: '2026-12-01', inRange: true })
+    expect(cal[0].weeks[0][1]!.items.map((r) => r.area)).toEqual(['xl', 'night'])
+    expect(cal[0].weeks[0][2]!.items.map((r) => [r.area, r.routeId])).toEqual([['morning', 'G']])
+    expect(cal[0].weeks[0][3]!.items).toEqual([])
+  })
+  it('csak az időszakba eső hetek; az időszakon kívüli nap jelölve; hónaphatáron két rács', () => {
+    const cal = workLogCalendar(anna, '2026-11-28', '2026-12-02')
+    expect(cal.map((m) => [m.ym, m.weeks.length])).toEqual([['2026-11', 2], ['2026-12', 1]])
+    const nov = cal[0].weeks.flat().filter((c) => c)
+    expect(nov.filter((c) => c!.inRange).map((c) => c!.day)).toEqual(['2026-11-28', '2026-11-29', '2026-11-30'])
+    expect(cal[1].weeks[0].filter((c) => c?.inRange).map((c) => c!.day)).toEqual(['2026-12-01', '2026-12-02'])
+    expect(workLogCalendar(anna, '2026-12-05', '2026-12-01')).toEqual([])
   })
 })

@@ -1,7 +1,7 @@
 // „Ki mikor hol dolgozott”: a beosztás soraiból egy szűrhető lista — soronként egy ember egy köre / napja.
 // A nap a kör NAPTÁRI napja (ahogy az elszámolás is számol): a Box éjszakai köre az indulás estéjén áll,
 // a reggeli kör és az XL a saját napján. Terület: XL, Box éjszakai kör, Box reggeli kör.
-import { addDays } from './calendar'
+import { addDays, monthGrid, shiftMonth } from './calendar'
 import { dayNameOf } from './dayPlan'
 
 export type WorkArea = 'xl' | 'night' | 'morning'
@@ -159,4 +159,28 @@ export function workLogByPerson(rows: WorkLogRow[], nameOf: (userId: string) => 
   return [...by]
     .map(([userId, p]) => ({ userId, name: nameOf(userId), days: p.days.size, xl: p.xl.size, night: p.night, morning: p.morning }))
     .sort((a, b) => b.days - a.days || a.name.localeCompare(b.name, 'hu'))
+}
+
+// Egy ember naptára: hónaponként egy rács (hétfő-kezdéssel), naponként az aznapi sorai időrendben.
+// Csak azok a hetek szerepelnek, amikbe az időszak belelóg; az időszakon kívüli napok inRange = false.
+export interface WorkCalCell { day: string; inRange: boolean; items: WorkLogRow[] }
+export interface WorkCalMonth { ym: string; weeks: (WorkCalCell | null)[][] }
+export function workLogCalendar(rows: WorkLogRow[], from: string, to: string): WorkCalMonth[] {
+  const byDay = new Map<string, WorkLogRow[]>()
+  for (const r of rows) { if (!byDay.has(r.day)) byDay.set(r.day, []); byDay.get(r.day)!.push(r) }
+  const out: WorkCalMonth[] = []
+  if (!from || !to || from > to) return out
+  for (let ym = from.slice(0, 7); ym <= to.slice(0, 7); ym = shiftMonth(ym, 1)) {
+    const cells = monthGrid(ym).map((day): WorkCalCell | null => (day ? {
+      day, inRange: day >= from && day <= to,
+      items: [...(byDay.get(day) ?? [])].sort((a, b) => AREA_ORDER[a.area] - AREA_ORDER[b.area] || ROLE_ORDER[a.role] - ROLE_ORDER[b.role]),
+    } : null))
+    const weeks: (WorkCalCell | null)[][] = []
+    for (let i = 0; i < cells.length; i += 7) {
+      const w = cells.slice(i, i + 7)
+      if (w.some((c) => c?.inRange)) weeks.push(w)
+    }
+    out.push({ ym, weeks })
+  }
+  return out
 }
