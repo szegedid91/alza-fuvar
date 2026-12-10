@@ -12,6 +12,7 @@ import Icon from '../components/Icon'
 import Skeleton from '../components/Skeleton'
 import RoundsExportCard from '../components/RoundsExportCard'
 import QualityReportCard from '../components/QualityReportCard'
+import WorkLogCard from '../components/WorkLogCard'
 import { errMsg } from '../lib/errors'
 
 // Havi riport: ki mennyit dolgozott (nap, szerep, óra) és mit csinált az
@@ -208,6 +209,7 @@ export default function Reports() {
         </div>
       </div>
 
+      <WorkLogCard ym={ym} />
       <QualityReportCard />
       <RoundsExportCard ym={ym} />
 

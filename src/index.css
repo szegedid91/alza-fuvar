@@ -604,6 +604,15 @@ input[type='date'].input {
   .crew-days-grid { grid-template-columns: 1fr 1fr; }
 }
 
+/* „Ki mikor hol dolgozott” lista (Riportok): naponként egy blokk, soronként egy ember egy köre */
+.wl-list { display: flex; flex-direction: column; gap: 14px; }
+.wl-day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; padding: 6px 10px; border-radius: 8px; background: var(--bg-elev-2); }
+.wl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); min-width: 0; }
+.wl-name { font-size: 14px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.wl-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; text-align: right; }
+/* egy emberre szűrve nincs név: a jelvény balra, a rendszám és a szerep jobbra */
+.wl-row > .wl-meta:only-child { flex-direction: row; align-items: center; justify-content: space-between; flex: 1; }
+
 /* ---------- Haladás-sáv (autó-ellenőrzés) ---------- */
 .progress { height: 6px; border-radius: 3px; background: var(--bg-elev-2); overflow: hidden; margin-top: 8px; }
 .progress > div { height: 100%; background: var(--success); border-radius: 3px; transition: width .2s ease; }
