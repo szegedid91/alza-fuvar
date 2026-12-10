@@ -247,10 +247,9 @@ export default function WorkLogCard({ ym }: { ym: string }) {
           {userId && personView === 'cal' && list.length > 0 && (
             <>
               <div className="wl-legend tiny muted">
-                <span><i className="wl-pill wl-p-morning">G</i>reggeli kör</span>
+                <span><i className="wl-pill wl-p-morning">Regg. <b>G</b></i>reggeli kör, G járat</span>
+                <span><i className="wl-pill wl-p-night">Éjsz. <b>G</b></i>éjszakai kör, G járat</span>
                 <span><i className="wl-pill wl-p-xl">XL</i>XL nap</span>
-                <span><i className="wl-pill wl-p-night">G</i>éjszakai kör</span>
-                <span>A betű a járat.</span>
               </div>
               <div className="wl-cals">
                 {calendar.map((m) => (
@@ -269,8 +268,16 @@ export default function WorkLogCard({ ym }: { ym: string }) {
                               onClick={() => setSelDay(c.day === selDay ? '' : c.day)}>
                               <span className="wl-cell-num">{Number(c.day.slice(8))}</span>
                               {c.items.map((r) => (
-                                <i key={`${r.area}|${r.carId}|${r.role}`} className={`wl-pill wl-p-${r.area}${r.day > today ? ' wl-p-future' : ''}`}>
-                                  {r.area === 'xl' ? 'XL' : routeOf(r.routeId) || '?'}{r.role === 'trainee' ? '*' : ''}
+                                <i key={`${r.area}|${r.carId}|${r.role}`} className={`wl-pill wl-p-${r.area}${r.day > today ? ' wl-p-future' : ''}${r.role === 'trainee' ? ' wl-p-trainee' : ''}`}>
+                                  {r.area === 'xl' ? 'XL' : (
+                                    <>
+                                      {/* a felirat hossza a naptár szélességéhez igazodik (index.css, wlcal) */}
+                                      <span className="wl-pl-short">{r.area === 'night' ? 'Éjsz.' : 'Regg.'}</span>
+                                      <span className="wl-pl-long">{r.area === 'night' ? 'Éjszakai ·' : 'Reggeli ·'}</span>
+                                      <span className="wl-pl-full">{r.area === 'night' ? 'Éjszakai kör ·' : 'Reggeli kör ·'}</span>
+                                      {' '}<b>{routeOf(r.routeId) || '?'}</b><span className="wl-pl-full"> járat</span>
+                                    </>
+                                  )}
                                 </i>
                               ))}
                             </button>
@@ -291,7 +298,7 @@ export default function WorkLogCard({ ym }: { ym: string }) {
                     </div>
                   ))}
                 </div>
-              ) : <div className="tiny muted">Koppints egy napra: járat, autó, szerep.{list.some((r) => r.role === 'trainee') ? ' A csillag betanuló napot jelöl.' : ''}</div>}
+              ) : <div className="tiny muted">Koppints egy napra: járat, autó, szerep.{list.some((r) => r.role === 'trainee') ? ' A szaggatott keret betanuló napot jelöl.' : ''}</div>}
             </>
           )}
 

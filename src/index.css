@@ -655,11 +655,12 @@ input[type='date'].input {
 .wl .badge.wl-b-morning { background: rgba(245, 158, 11, 0.14); color: var(--warning); border-color: transparent; }
 .wl .badge.wl-b-night { background: var(--wl-night-bg); color: var(--wl-night); border-color: transparent; }
 /* egy ember naptára: egy hónap egy rács, naponta a körök kis jelölőkkel */
-.wl-cals { display: grid; grid-template-columns: 1fr; gap: 14px; align-items: start; }
+/* telefonon a rács kilóg a kártya belső margójára, hogy a napok szélesebbek legyenek */
+.wl-cals { display: grid; grid-template-columns: 1fr; gap: 14px; align-items: start; margin-inline: -10px; }
 .wl-cal-title { font-size: 14px; font-weight: 800; padding-bottom: 4px; }
-.wl-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; margin-bottom: 3px; }
+.wl-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin-bottom: 2px; }
 .wl-cal-dow { font-size: 11px; font-weight: 700; color: var(--text-dim); text-align: center; }
-.wl-cell { display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-height: 54px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; min-width: 0; }
+.wl-cell { display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-height: 56px; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: inherit; font: inherit; text-align: left; min-width: 0; }
 .wl-cell-empty { border-color: transparent; }
 .wl-cell-out { opacity: .3; }
 .wl-cell-on { background: var(--bg-elev-2); cursor: pointer; }
@@ -667,14 +668,28 @@ input[type='date'].input {
 .wl-cell-sel { outline: 2px solid var(--primary); outline-offset: -1px; }
 .wl-cell-num { font-size: 11px; font-weight: 700; color: var(--text-dim); line-height: 1.1; padding-left: 2px; }
 .wl-cell-on .wl-cell-num { color: var(--text); }
-.wl-pill { display: block; font-style: normal; font-size: 11px; font-weight: 800; line-height: 15px; text-align: center; border-radius: 5px; white-space: nowrap; overflow: hidden; }
+.wl-pill { display: block; font-style: normal; font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; border-radius: 5px; white-space: nowrap; overflow: hidden; letter-spacing: -.02em; }
+.wl-pill b { font-weight: 900; font-size: 11px; }
+.wl-p-xl { font-weight: 800; }
+.wl-pl-long, .wl-pl-full { display: none; }
+/* a jelölő felirata a NAPTÁR szélességétől függ: keskenyen „Regg. I”, közepesen „Reggeli · I”, szélesen „Reggeli kör · I járat” */
+.wl-cal { container: wlcal / inline-size; }
+@container wlcal (min-width: 560px) {
+  .wl-pl-short { display: none; }
+  .wl-pl-long { display: inline; }
+}
+@container wlcal (min-width: 1040px) {
+  .wl-pl-long { display: none; }
+  .wl-pl-full { display: inline; }
+}
 .wl-p-xl { background: rgba(34, 197, 94, 0.2); color: var(--success); }
 .wl-p-morning { background: rgba(245, 158, 11, 0.2); color: var(--warning); }
 .wl-p-night { background: var(--wl-night-bg); color: var(--wl-night); }
 .wl-p-future { opacity: .55; }
+.wl-p-trainee { outline: 1px dashed currentColor; outline-offset: -1px; }
 .wl-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
-.wl-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.wl-legend .wl-pill { display: inline-block; min-width: 24px; padding: 0 5px; }
+.wl-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.wl-legend .wl-pill { display: inline-block; min-width: 24px; padding: 0 6px; }
 .wl-daydetail { border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px 2px; }
 .wl-daydetail .wl-line:last-child { border-bottom: none; }
 .wl-line .badge { justify-self: start; }
@@ -687,8 +702,12 @@ input[type='date'].input {
   .wl-chips .badge { flex: 0 0 auto; min-width: 84px; }
   .wl-people { max-width: 720px; }
   .wl-table, .wl-daydetail { max-width: 560px; }
-  .wl-cals { grid-template-columns: repeat(auto-fill, minmax(340px, 420px)); }
-  .wl-cell { min-height: 60px; }
+  .wl-cals { grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); margin-inline: 0; gap: 18px; }
+  .wl-cal-grid { gap: 4px; margin-bottom: 4px; }
+  .wl-cell { min-height: 74px; padding: 5px; border-radius: 9px; gap: 3px; }
+  .wl-cell-num { font-size: 12px; }
+  .wl-pill { font-size: 12px; line-height: 19px; letter-spacing: 0; }
+  .wl-pill b { font-size: 12px; }
 }
 
 /* ---------- Haladás-sáv (autó-ellenőrzés) ---------- */
