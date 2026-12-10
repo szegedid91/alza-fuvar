@@ -106,3 +106,57 @@ export function workLogExportRows(rows: WorkLogRow[], o: {
     'Becsekkolt': r.shiftDay > o.today ? '' : r.checkedIn ? 'igen' : 'nem',
   }))
 }
+
+// ---- Áttekinthető nézetek ----
+// Naponként: a nap területenként (reggeli kör, XL, éjszakai kör), azon belül AUTÓNKÉNT egy sor — az egy autón
+// dolgozók (sofőr, rakodó, betanuló) együtt állnak, nem külön sorokban.
+export interface WorkCrewMember { userId: string; role: WorkRole; checkedIn: boolean; shiftDay: string }
+export interface WorkCrew { carId: string; routeId: string | null; members: WorkCrewMember[] }
+export interface WorkDayGroup { day: string; areas: { area: WorkArea; crews: WorkCrew[] }[] }
+
+export function workLogByDay(rows: WorkLogRow[], o: {
+  nameOf: (userId: string) => string
+  plateOf: (carId: string) => string
+  // a járatok sorrendje (R, G, I, J…); járat nélkül a végére
+  routeRank: (routeId: string | null) => number
+}, newestFirst = true): WorkDayGroup[] {
+  const days = new Map<string, Map<WorkArea, Map<string, WorkCrew>>>()
+  for (const r of rows) {
+    if (!days.has(r.day)) days.set(r.day, new Map())
+    const areas = days.get(r.day)!
+    if (!areas.has(r.area)) areas.set(r.area, new Map())
+    const crews = areas.get(r.area)!
+    const k = `${r.carId}|${r.routeId ?? ''}`
+    if (!crews.has(k)) crews.set(k, { carId: r.carId, routeId: r.routeId, members: [] })
+    crews.get(k)!.members.push({ userId: r.userId, role: r.role, checkedIn: r.checkedIn, shiftDay: r.shiftDay })
+  }
+  return [...days]
+    .sort(([a], [b]) => (newestFirst ? b.localeCompare(a) : a.localeCompare(b)))
+    .map(([day, areas]) => ({
+      day,
+      areas: [...areas]
+        .sort(([a], [b]) => AREA_ORDER[a] - AREA_ORDER[b])
+        .map(([area, crews]) => ({
+          area,
+          crews: [...crews.values()]
+            .map((c) => ({ ...c, members: [...c.members].sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role] || o.nameOf(a.userId).localeCompare(o.nameOf(b.userId), 'hu')) }))
+            .sort((a, b) => o.routeRank(a.routeId) - o.routeRank(b.routeId) || o.plateOf(a.carId).localeCompare(o.plateOf(b.carId))),
+        })),
+    }))
+}
+
+// Emberenként: hány napot dolgozott, ebből hány XL nap, hány éjszakai és hány reggeli kör
+export interface WorkPersonTotal { userId: string; name: string; days: number; xl: number; night: number; morning: number }
+export function workLogByPerson(rows: WorkLogRow[], nameOf: (userId: string) => string): WorkPersonTotal[] {
+  const by = new Map<string, { days: Set<string>; xl: Set<string>; night: number; morning: number }>()
+  for (const r of rows) {
+    if (!by.has(r.userId)) by.set(r.userId, { days: new Set(), xl: new Set(), night: 0, morning: 0 })
+    const p = by.get(r.userId)!
+    p.days.add(r.day)
+    if (r.area === 'xl') p.xl.add(r.day)
+    else p[r.area]++
+  }
+  return [...by]
+    .map(([userId, p]) => ({ userId, name: nameOf(userId), days: p.days.size, xl: p.xl.size, night: p.night, morning: p.morning }))
+    .sort((a, b) => b.days - a.days || a.name.localeCompare(b.name, 'hu'))
+}

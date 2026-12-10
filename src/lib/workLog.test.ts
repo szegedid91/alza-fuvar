@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { workLogRows, filterWorkLog, sortWorkLog, workLogSummary, workLogExportRows, workLogDayLabel, type WorkLogShift } from './workLog'
+import { workLogRows, filterWorkLog, sortWorkLog, workLogSummary, workLogExportRows, workLogDayLabel, workLogByDay, workLogByPerson, type WorkLogShift } from './workLog'
 
 const sh = (work_date: string, car_id: string, round: number, is_box: boolean, driver_id: string | null, o: Partial<WorkLogShift> = {}): WorkLogShift =>
   ({ work_date, car_id, round, is_box, driver_id, loader_id: null, trainee_id: null, route_id: null, ...o })
@@ -65,4 +65,33 @@ describe('workLogExportRows — Excel', () => {
     expect(x[x.length - 1]).toMatchObject({ 'Dátum': '2026-12-09', 'Becsekkolt': '' })
   })
   it('a nap címkéje', () => { expect(workLogDayLabel('2026-12-03')).toBe('12.03. csütörtök') })
+})
+
+describe('workLogByDay / workLogByPerson — áttekinthető nézetek', () => {
+  const rows = workLogRows(shifts)
+  const rank: Record<string, number> = { R: 1, G: 2 }
+  const o = { nameOf, plateOf: (id: string) => id.toUpperCase(), routeRank: (id: string | null) => (id ? rank[id] ?? 99 : 999) }
+  it('naponként, területenként, autónként egy sor: az egy autón dolgozók együtt állnak', () => {
+    const g = workLogByDay(rows, o)
+    expect(g.map((d) => d.day)).toEqual(['2026-12-02', '2026-12-01'])
+    expect(g[0].areas.map((a) => a.area)).toEqual(['morning', 'xl'])
+    // reggeli kör: járat-sorrendben (R, G); a betanuló a sofőrrel egy sorban
+    expect(g[0].areas[0].crews.map((c) => [c.routeId, c.carId, c.members.map((m) => `${nameOf(m.userId)}:${m.role}`).join(',')])).toEqual([
+      ['R', 'box2', 'Béla:driver,Tamás:trainee'], ['G', 'box1', 'Anna:driver'],
+    ])
+    // XL: sofőr és rakodó egy sorban
+    expect(g[0].areas[1].crews).toHaveLength(1)
+    expect(g[0].areas[1].crews[0].members.map((m) => `${nameOf(m.userId)}:${m.role}`)).toEqual(['Csaba:driver', 'Béla:loader'])
+    // az előző nap: XL, majd az este induló éjszakai kör
+    expect(g[1].areas.map((a) => [a.area, a.crews.length])).toEqual([['xl', 1], ['night', 1]])
+    expect(workLogByDay(rows, o, false).map((d) => d.day)).toEqual(['2026-12-01', '2026-12-02'])
+  })
+  it('emberenként: napok, XL napok, éjszakai és reggeli körök; a legtöbb nap elöl', () => {
+    expect(workLogByPerson(rows, nameOf)).toEqual([
+      { userId: 'a', name: 'Anna', days: 2, xl: 0, night: 1, morning: 1 },
+      { userId: 'c', name: 'Csaba', days: 2, xl: 2, night: 0, morning: 0 },
+      { userId: 'b', name: 'Béla', days: 1, xl: 1, night: 0, morning: 1 },
+      { userId: 't', name: 'Tamás', days: 1, xl: 0, night: 0, morning: 1 },
+    ])
+  })
 })

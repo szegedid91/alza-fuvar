@@ -11,14 +11,24 @@ import { exportRowsToXlsx } from '../lib/export'
 import { toast } from '../lib/toast'
 import { errMsg } from '../lib/errors'
 import {
-  AREA_LABEL, ROLE_LABEL, filterWorkLog, sortWorkLog, workLogDayLabel, workLogExportRows, workLogRows, workLogSummary,
-  type AreaFilter, type WorkLogRow, type WorkLogShift,
+  ROLE_LABEL, filterWorkLog, sortWorkLog, workLogByDay, workLogByPerson, workLogDayLabel, workLogExportRows, workLogRows, workLogSummary,
+  type AreaFilter, type WorkArea, type WorkLogRow, type WorkLogShift,
 } from '../lib/workLog'
 import Icon from './Icon'
 import PersonPicker from './PersonPicker'
 
-const AREAS: [AreaFilter, string][] = [['', 'Mind'], ['xl', 'XL'], ['box', 'Box'], ['night', 'Box éjszakai'], ['morning', 'Box reggeli']]
-const PAGE = 60 // ennyi sor látszik egyszerre (a többi gombra jön)
+const AREAS: [AreaFilter, string][] = [['', 'Mind'], ['xl', 'XL'], ['box', 'Box'], ['night', 'Éjszakai'], ['morning', 'Reggeli']]
+const DAYS_PAGE = 7 // ennyi nap látszik egyszerre (a többi gombra jön)
+const AREA_CLASS: Record<WorkArea, string> = { xl: 'xl', night: 'night', morning: 'morning' }
+const AREA_HEAD: Record<WorkArea, string> = { xl: 'XL', night: 'Box · éjszakai kör', morning: 'Box · reggeli kör' }
+const AREA_SHORT: Record<WorkArea, string> = { xl: 'XL', night: 'Éjszakai', morning: 'Reggeli' }
+const WEEKDAYS = ['V', 'H', 'K', 'Sze', 'Cs', 'P', 'Szo']
+// '2026-11-29' → '11.29. V'
+function shortDay(day: string): string {
+  const [y, m, d] = day.split('-').map(Number)
+  return `${day.slice(5, 7)}.${day.slice(8, 10)}. ${WEEKDAYS[new Date(y, m - 1, d).getDay()]}`
+}
+type View = 'days' | 'people'
 
 // A hónap alapértelmezett időszaka: a hónap eleje → a hónap vége, de legfeljebb a mai nap
 function defaultRange(ym: string, today: string): { from: string; to: string } {
@@ -30,7 +40,7 @@ function defaultRange(ym: string, today: string): { from: string; to: string } {
 // „Ki mikor hol dolgozott”: szűrhető lista a beosztásból — időszak, ember, terület (XL / Box éjszakai / Box reggeli),
 // járat és autó szerint; Excelbe letölthető. A nap a kör naptári napja (az éjszakai kör az indulás estéjén áll).
 export default function WorkLogCard({ ym }: { ym: string }) {
-  const { currentWorkspaceId, currentWorkspace } = useWorkspace()
+  const { currentWorkspaceId } = useWorkspace()
   const today = todayISO()
   const [from, setFrom] = useState(() => defaultRange(ym, today).from)
   const [to, setTo] = useState(() => defaultRange(ym, today).to)
@@ -38,12 +48,13 @@ export default function WorkLogCard({ ym }: { ym: string }) {
   const [area, setArea] = useState<AreaFilter>('')
   const [routeId, setRouteId] = useState('')
   const [carId, setCarId] = useState('')
-  const [shown, setShown] = useState(PAGE)
+  const [shown, setShown] = useState(DAYS_PAGE)
+  const [view, setView] = useState<View>('days')
   const [busy, setBusy] = useState(false)
 
   // a lap hónap-léptetője ezt a kártyát is viszi (az időszak utána kézzel szűkíthető)
   useEffect(() => { const r = defaultRange(ym, today); setFrom(r.from); setTo(r.to) }, [ym, today])
-  useEffect(() => { setShown(PAGE) }, [from, to, userId, area, routeId, carId])
+  useEffect(() => { setShown(DAYS_PAGE) }, [from, to, userId, area, routeId, carId])
 
   const valid = !!from && !!to && from <= to
   const { data, isError, error, isLoading } = useQuery({
@@ -103,24 +114,26 @@ export default function WorkLogCard({ ym }: { ym: string }) {
   const checkinUsers = useMemo(() => new Set(data?.checkinUsers ?? []), [data])
   const filtered = !!(userId || area || routeId || carId)
 
-  // Megjelenítés: naponként csoportosítva; ha egy emberre szűrünk, a név nem ismétlődik minden sorban
-  const groups = useMemo(() => {
-    const out: { day: string; rows: WorkLogRow[] }[] = []
-    for (const r of list.slice(0, shown)) {
-      const last = out[out.length - 1]
-      if (last && last.day === r.day) last.rows.push(r)
-      else out.push({ day: r.day, rows: [r] })
-    }
-    return out
-  }, [list, shown])
-
-  function quick(kind: 'month' | 'prev' | 'week') {
-    if (kind === 'week') { setFrom(addDays(today, -6)); setTo(today); return }
+  // Naponként: területenként, autónként egy sor (az egy autón dolgozók együtt); emberenként: összesítő sorok
+  const dayGroups = useMemo(() => {
+    if (!data) return []
+    const names = data.names, plates = data.plates
+    const rank = new Map([...data.routes].sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999) || a.code.localeCompare(b.code, 'hu')).map((r, i) => [r.id, i]))
+    return workLogByDay(list, { nameOf: (id) => names[id] ?? '—', plateOf: (id) => plates[id] ?? '—', routeRank: (id) => (id ? rank.get(id) ?? 998 : 999) })
+  }, [data, list])
+  const people = useMemo(() => {
+    const names = data?.names ?? {}
+    return workLogByPerson(list, (id) => names[id] ?? '—')
+  }, [data, list])
+  // a gyorsgombok közül melyik időszak van épp beállítva
+  const quickRange = (kind: 'month' | 'prev' | 'week') => {
+    if (kind === 'week') return { from: addDays(today, -6), to: today }
     const [y, m] = today.slice(0, 7).split('-').map(Number)
     const d = new Date(y, m - 1 + (kind === 'prev' ? -1 : 0), 1)
-    const r = defaultRange(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, today)
-    setFrom(r.from); setTo(r.to)
+    return defaultRange(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, today)
   }
+  const isQuick = (kind: 'month' | 'prev' | 'week') => { const r = quickRange(kind); return r.from === from && r.to === to }
+  function quick(kind: 'month' | 'prev' | 'week') { const r = quickRange(kind); setFrom(r.from); setTo(r.to) }
 
   async function download() {
     if (list.length === 0) return
@@ -133,45 +146,36 @@ export default function WorkLogCard({ ym }: { ym: string }) {
   }
 
   const chip = (active: boolean) => `badge ${active ? 'primary' : ''}`
-  const chipStyle = { cursor: 'pointer', font: 'inherit', fontSize: 13, fontWeight: 700, minHeight: 36, padding: '6px 12px' } as const
+  const chipStyle = { cursor: 'pointer', font: 'inherit', fontSize: 13, fontWeight: 700, minHeight: 36, padding: '6px 9px' } as const
+
+  const noCheck = (m: { userId: string; shiftDay: string; checkedIn: boolean }) => checkinUsers.has(m.userId) && m.shiftDay < today && !m.checkedIn
+  const visibleDays = dayGroups.slice(0, shown)
 
   return (
-    <div className="card stack" style={{ gap: 10 }}>
-      <div className="card-title" style={{ margin: 0 }}><Icon name="users" />Ki mikor hol dolgozott{currentWorkspace?.name ? ` — ${currentWorkspace.name}` : ''}</div>
-      <p className="tiny muted" style={{ margin: 0 }}>
-        A beosztásból: melyik napon ki dolgozott, melyik területen (XL, Box éjszakai vagy reggeli kör), melyik járaton és autón.
-        Az éjszakai kör az indulás estéjének napján áll.
-      </p>
-
-      <div className="grid-2">
-        <div className="field">
-          <label>Ettől</label>
-          <input className="input" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
-        </div>
-        <div className="field">
-          <label>Eddig</label>
-          <input className="input" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
-        </div>
-      </div>
-      <div className="chips">
-        <button type="button" className="badge" style={chipStyle} onClick={() => quick('week')}>Utolsó 7 nap</button>
-        <button type="button" className="badge" style={chipStyle} onClick={() => quick('month')}>Ez a hónap</button>
-        <button type="button" className="badge" style={chipStyle} onClick={() => quick('prev')}>Előző hónap</button>
+    <div className="card stack wl" style={{ gap: 12 }}>
+      <div>
+        <div className="card-title" style={{ margin: 0 }}><Icon name="users" />Ki mikor hol dolgozott</div>
+        <div className="tiny muted" style={{ marginTop: 4 }}>A beosztásból számol. Az éjszakai kör az indulás estéjének napján áll.</div>
       </div>
 
-      <div className="field">
-        <label>Munkatárs</label>
-        <PersonPicker value={userId} options={options.people} fallbackLabel={userId ? nameOf(userId) : undefined} placeholder="Mindenki — keresés név szerint…" onChange={setUserId} />
-      </div>
-      <div className="field">
-        <label>Terület</label>
-        <div className="chips">
+      {/* Szűrők: egy tömbben, telefonon két oszlop, széles képernyőn egy sor */}
+      <div className="wl-filters">
+        <div className="field"><label>Ettől</label><input className="input" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></div>
+        <div className="field"><label>Eddig</label><input className="input" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></div>
+        <div className="field wl-wide">
+          <label>Munkatárs</label>
+          <PersonPicker value={userId} options={options.people} fallbackLabel={userId ? nameOf(userId) : undefined} placeholder="Mindenki (keresés név szerint)" onChange={setUserId} />
+        </div>
+        <div className="wl-chips wl-full">
+          <button type="button" className={chip(isQuick('week'))} style={chipStyle} onClick={() => quick('week')}>7 nap</button>
+          <button type="button" className={chip(isQuick('month'))} style={chipStyle} onClick={() => quick('month')}>Ez a hónap</button>
+          <button type="button" className={chip(isQuick('prev'))} style={chipStyle} onClick={() => quick('prev')}>Előző hónap</button>
+        </div>
+        <div className="wl-chips wl-full" role="group" aria-label="Terület">
           {AREAS.map(([v, label]) => (
             <button key={v || 'all'} type="button" className={chip(area === v)} style={chipStyle} aria-pressed={area === v} onClick={() => setArea(v)}>{label}</button>
           ))}
         </div>
-      </div>
-      <div className="grid-2">
         <select className="select" aria-label="Járat" value={routeId} onChange={(e) => setRouteId(e.target.value)}>
           <option value="">Minden járat</option>
           {options.routes.map((r) => <option key={r.id} value={r.id}>{r.code} járat</option>)}
@@ -181,9 +185,6 @@ export default function WorkLogCard({ ym }: { ym: string }) {
           {options.cars.map((c) => <option key={c.id} value={c.id}>{c.plate}</option>)}
         </select>
       </div>
-      {filtered && (
-        <button type="button" className="btn ghost sm auto" onClick={() => { setUserId(''); setArea(''); setRouteId(''); setCarId('') }}><Icon name="x" />Szűrők törlése</button>
-      )}
 
       {!valid && <div className="alert error">Az időszak eleje nem lehet később, mint a vége.</div>}
       {isError && <div className="alert error">A lista nem tölthető be: {errMsg(error, 'ismeretlen hiba')}</div>}
@@ -191,35 +192,97 @@ export default function WorkLogCard({ ym }: { ym: string }) {
 
       {data && (
         <>
-          <div className="row" style={{ gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
-            {!userId && <span className="badge"><Icon name="users" />{sum.people} ember</span>}
-            <span className="badge primary"><Icon name="calendar" />{sum.days} nap</span>
-            {sum.xl > 0 && <span className="badge success">XL {sum.xl}</span>}
-            {sum.night > 0 && <span className="badge warning">Éjszakai kör {sum.night}</span>}
-            {sum.morning > 0 && <span className="badge warning">Reggeli kör {sum.morning}</span>}
+          {/* Összesítő: nagy számok egy sorban */}
+          <div className="wl-stats">
+            {!userId && <div><div className="num num-lg">{sum.people}</div><div className="tiny muted">ember</div></div>}
+            <div><div className="num num-lg">{sum.days}</div><div className="tiny muted">{userId ? 'nap' : 'fő×nap'}</div></div>
+            <div className="wl-xl"><div className="num num-lg">{sum.xl}</div><div className="tiny muted">XL nap</div></div>
+            <div className="wl-night"><div className="num num-lg">{sum.night}</div><div className="tiny muted">éjszakai</div></div>
+            <div className="wl-morning"><div className="num num-lg">{sum.morning}</div><div className="tiny muted">reggeli</div></div>
           </div>
-          {list.length === 0 && <div className="tiny muted">{filtered ? 'Ezzel a szűréssel nincs találat az időszakban.' : 'Ebben az időszakban nincs beosztás.'}</div>}
-          {list.length > 0 && !list.some((r) => checkinUsers.has(r.userId)) && <div className="tiny muted">A lista a beosztásból számol. A listán szereplők közül az időszakban senki nem csekkolt be, ezért a becsekkolás itt nem látszik.</div>}
 
-          <div className="wl-list">
-            {groups.map((g) => (
-              <div key={g.day} className="wl-day">
-                <div className="wl-day-head"><span>{workLogDayLabel(g.day)}</span>{g.day > today && <span className="tiny muted">beosztva</span>}</div>
-                {g.rows.map((r, i) => (
-                  <div key={`${r.userId}|${r.carId}|${r.area}|${r.role}|${i}`} className="wl-row">
-                    {!userId && <span className="wl-name">{nameOf(r.userId)}</span>}
-                    <span className="wl-meta">
-                      <span className={`badge ${r.area === 'xl' ? 'success' : 'warning'}`}>{AREA_LABEL[r.area]}{r.routeId ? ` · ${routeOf(r.routeId)}` : ''}</span>
-                      <span className="tiny muted">{plateOf(r.carId)} · {ROLE_LABEL[r.role]}{checkinUsers.has(r.userId) && r.shiftDay < today && !r.checkedIn ? ' · nincs csekk' : ''}</span>
-                    </span>
+          <div className="between" style={{ gap: 8, flexWrap: 'wrap' }}>
+            {!userId ? (
+              <div className="tabs compact" style={{ margin: 0, flex: '1 1 220px', maxWidth: 380 }}>
+                <button type="button" className={view === 'days' ? 'active' : ''} onClick={() => setView('days')}><Icon name="calendar" size={16} />Naponként</button>
+                <button type="button" className={view === 'people' ? 'active' : ''} onClick={() => setView('people')}><Icon name="users" size={16} />Emberenként</button>
+              </div>
+            ) : <strong className="small">{nameOf(userId)} napjai</strong>}
+            {filtered && <button type="button" className="btn ghost sm auto" onClick={() => { setUserId(''); setArea(''); setRouteId(''); setCarId('') }}><Icon name="x" />Szűrők törlése</button>}
+          </div>
+
+          {list.length === 0 && <div className="tiny muted">{filtered ? 'Ezzel a szűréssel nincs találat az időszakban.' : 'Ebben az időszakban nincs beosztás.'}</div>}
+
+          {/* Emberenként: kinek hány napja volt és hol — koppintásra az ember napjai jönnek */}
+          {!userId && view === 'people' && list.length > 0 && (
+            <div className="wl-people">
+              <div className="wl-person wl-person-head">
+                <span>Név</span><span>XL</span><span>Éjsz.</span><span>Regg.</span><span>Nap</span><span />
+              </div>
+              {people.map((p) => (
+                <button key={p.userId} type="button" className="wl-person" onClick={() => setUserId(p.userId)} title="Napjai részletesen">
+                  <span className="wl-name">{p.name}</span>
+                  <span className={p.xl > 0 ? 'num wl-c-xl' : 'muted'}>{p.xl || '–'}</span>
+                  <span className={p.night > 0 ? 'num wl-c-box' : 'muted'}>{p.night || '–'}</span>
+                  <span className={p.morning > 0 ? 'num wl-c-box' : 'muted'}>{p.morning || '–'}</span>
+                  <span className="num">{p.days}</span>
+                  <Icon name="chevron-right" size={16} />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Egy ember: soronként egy nap / kör */}
+          {userId && list.length > 0 && (
+            <div className="wl-table">
+              {list.map((r, i) => (
+                <div key={`${r.day}|${r.area}|${r.carId}|${r.role}`} className="wl-line">
+                  <span className="wl-date">{i > 0 && list[i - 1].day === r.day ? '' : shortDay(r.day)}</span>
+                  <span className={`badge ${r.area === 'xl' ? 'success' : 'warning'}`}>{AREA_SHORT[r.area]}{r.routeId ? ` · ${routeOf(r.routeId)}` : ''}</span>
+                  <span className="tiny muted wl-end">{r.role !== 'driver' ? `${ROLE_LABEL[r.role]} · ` : ''}{plateOf(r.carId)}{noCheck(r) ? ' · nincs csekk' : ''}{r.day > today ? ' · beosztva' : ''}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Naponként: a nap egy blokk, benne területenként az autók — egy autó egy sor */}
+          {!userId && view === 'days' && list.length > 0 && (
+            <>
+              <div className="wl-list">
+                {visibleDays.map((g) => (
+                  <div key={g.day} className="wl-day">
+                    <div className="wl-day-head"><span>{workLogDayLabel(g.day)}</span>{g.day > today && <span className="tiny muted">beosztva</span>}</div>
+                    {g.areas.map((a) => (
+                      <div key={a.area} className={`wl-area wl-${AREA_CLASS[a.area]}`}>
+                        <div className="wl-area-head">{AREA_HEAD[a.area]}</div>
+                        {a.crews.map((c) => (
+                          <div key={`${c.carId}|${c.routeId ?? ''}`} className="wl-crew">
+                            {a.area !== 'xl' && <span className="wl-route">{routeOf(c.routeId) || '?'}</span>}
+                            <span className="wl-crew-names">
+                              {c.members.map((m, i) => (
+                                <span key={`${m.userId}|${m.role}`} className="wl-member">
+                                  {nameOf(m.userId)}
+                                  {m.role !== 'driver' && <span className="tiny muted"> {ROLE_LABEL[m.role]}</span>}
+                                  {noCheck(m) && <span className="tiny muted"> · nincs csekk</span>}
+                                  {i < c.members.length - 1 && <span className="muted">,&nbsp;</span>}
+                                </span>
+                              ))}
+                            </span>
+                            <span className="tiny muted wl-plate">{plateOf(c.carId)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ))}
                   </div>
                 ))}
               </div>
-            ))}
-          </div>
-          {list.length > shown && (
-            <button type="button" className="btn ghost sm" onClick={() => setShown(shown + PAGE * 2)}>{list.length - shown <= PAGE * 2 ? `Még ${list.length - shown} sor` : `Még ${PAGE * 2} sor (${list.length - shown} van hátra)`}</button>
+              {dayGroups.length > shown && (
+                <button type="button" className="btn ghost sm" onClick={() => setShown(shown + DAYS_PAGE * 2)}>Korábbi napok ({dayGroups.length - shown} nap van hátra)</button>
+              )}
+            </>
           )}
+
+          {list.length > 0 && !list.some((r) => checkinUsers.has(r.userId)) && <div className="tiny muted">A listán szereplők közül az időszakban senki nem csekkolt be, ezért a becsekkolás itt nem látszik.</div>}
           <button type="button" className="btn secondary sm" disabled={list.length === 0 || busy} onClick={() => void download()}><Icon name="file-text" />Letöltés Excelbe ({list.length} sor)</button>
         </>
       )}
