@@ -27,7 +27,7 @@ export default function RoundsExportCard({ ym }: { ym: string }) {
     queryFn: async () => {
       const ws = currentWorkspaceId!
       const [routesRes, versionsRes, shifts] = await Promise.all([
-        supabase.from('route_names').select('id, code, active, is_relief').eq('workspace_id', ws),
+        supabase.from('route_names').select('id, code, active, is_relief, valid_from, valid_to').eq('workspace_id', ws),
         // a járat-tervek feltöltései: ebből jön, melyik napon hány km volt a járat
         supabase.from('route_plan_versions').select('route_id, source, imported_at, plan_km').eq('workspace_id', ws),
         fetchAll((f, t) => supabase.from('shifts').select('work_date, round, route_id, driver_id, loader_id, is_box, car:cars(category:car_categories(box_sheet))')

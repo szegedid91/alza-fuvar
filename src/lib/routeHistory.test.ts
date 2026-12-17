@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diffUploads, groupUploads, planKmFor, withCarriedRoutes, type PlanVersion } from './routeHistory'
+import { diffUploads, flowCounts, groupUploads, planKmFor, routeMatrix, uploadStart, withCarriedRoutes, type PlanVersion, type RouteMeta } from './routeHistory'
 
 const v = (id: string, code: string, at: string, codes: string[], source = 'a.xlsx', start: string | null = '05:30:00', eta?: Record<string, string>): PlanVersion => ({
   id, route_id: null, code, source, imported_at: at, imported_by: null, planned_start: start, planned_end: null,
@@ -74,5 +74,41 @@ describe('withCarriedRoutes — a feltöltésből kimaradt járat nem „megszű
     const versions = [v('1', 'G', '2026-11-10T08:00:00Z', ['a']), v('2', 'I', '2026-11-10T08:00:10Z', ['c']), v('4', 'G', '2026-11-13T09:00:00Z', ['a', 'f'])]
     const raw = groupUploads(versions)
     expect(diffUploads(raw[0], raw[1]).routes.find((r) => r.code === 'I')?.status).toBe('removed')
+  })
+})
+
+describe('járat-váltás: a megszűnt járat nem él tovább, az új attól a naptól él', () => {
+  const versions = [
+    v('1', 'R', '2026-12-01T09:00:00Z', ['a', 'b'], 'Utod 26-12-04.xlsx'), v('2', 'G', '2026-12-01T09:00:01Z', ['c', 'd', 'e'], 'Utod 26-12-04.xlsx'),
+    v('3', 'S', '2026-12-17T18:15:00Z', ['c', 'd', 'x'], 'UTOD - Po sezóne.xlsx'), v('4', 'AB', '2026-12-17T18:15:00Z', ['y'], 'UTOD - Po sezóne.xlsx'),
+  ]
+  const dated: RouteMeta[] = [
+    { id: 'r', code: 'R', active: true, valid_to: '2027-01-04', sort_order: 1 }, { id: 'g', code: 'G', active: true, valid_to: '2027-01-04', sort_order: 2 },
+    { id: 's', code: 'S', active: true, valid_from: '2027-01-05', sort_order: 5 }, { id: 'ab', code: 'AB', active: true, valid_from: '2027-01-05', sort_order: 8 },
+  ]
+  it('a kezdőnap a fájlnévből, ennek hiányában az új járatok első napjából jön', () => {
+    const u = groupUploads(versions)
+    expect([uploadStart(u[0], dated), uploadStart(u[1], dated)]).toEqual([{ day: '2026-12-04', known: true }, { day: '2027-01-05', known: true }])
+    expect(uploadStart(u[1]).known).toBe(false)
+  })
+  it('a régi járatok megszűntek, a boxaik átkerültek', () => {
+    const up = withCarriedRoutes(groupUploads(versions), dated)
+    expect(up[1].routes.map((r) => r.code)).toEqual(['AB', 'S'])
+    const d = diffUploads(up[0], up[1])
+    expect(d.routes.map((r) => [r.code, r.status])).toEqual([['AB', 'new'], ['G', 'removed'], ['R', 'removed'], ['S', 'new']])
+    expect(flowCounts(d.routes.find((r) => r.code === 'S')!.added.map((a) => a.from))).toEqual([{ route: 'G', n: 2 }, { route: null, n: 1 }])
+  })
+  it('kézi kivezetésnél is (dátum nélkül), de a később még frissülő járat megmarad', () => {
+    const off = dated.map((m) => ({ ...m, valid_from: null, valid_to: null, active: !['R', 'G'].includes(m.code) }))
+    expect(withCarriedRoutes(groupUploads(versions), off)[1].routes.map((r) => r.code)).toEqual(['AB', 'S'])
+    const more = [...versions, v('5', 'G', '2026-12-20T09:00:00Z', ['c'], 'Utod 26-12-21.xlsx')]
+    expect(withCarriedRoutes(groupUploads(more), off)[1].routes.map((r) => r.code)).toEqual(['AB', 'G', 'S'])
+  })
+  it('tábla: felül az élő járatok a megszokott sorrendben, a megszűnt egyszer jelzi a végét', () => {
+    const m = routeMatrix(withCarriedRoutes(groupUploads(versions), dated), dated)
+    expect(m.rows.map((r) => [r.code, r.alive, r.cells.map((c) => c?.state ?? null)])).toEqual([
+      ['S', true, [null, 'new']], ['AB', true, [null, 'new']], ['R', false, ['first', 'ended']], ['G', false, ['first', 'ended']],
+    ])
+    expect(m.totals.map((t) => [t.routes, t.boxes, t.km])).toEqual([[2, 5, null], [2, 4, null]])
   })
 })

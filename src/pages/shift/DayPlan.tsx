@@ -19,6 +19,7 @@ import { linkedMorningEdit, nextShiftValues, routePairs, type ShiftField, type S
 import { saveShiftCell, shiftSaveError } from '../../lib/shiftSave'
 import { NIGHT_START, MORNING_START } from '../../lib/payroll'
 import { conflictKey, crewConflicts, dayNameOf, pickBoxCar, scheduleMessage, scheduleWarnings, sortRoutes, usualXlCars, warningLine, type PlanShift, type TimeBand } from '../../lib/dayPlan'
+import { routeLiveOn } from '../../lib/routeValidity'
 
 // ---- NAPI NÉZET: egy beosztás-nap, ahogy a csoportba is kimegy („Beosztás 12.02”) ----
 // Fent az XL párosok (aznap dolgoznak), alatta a Box-műszak JÁRAT szerint: az éjszakai kör az előző este indul,
@@ -41,7 +42,7 @@ export default function DayPlan({ initialDay }: { initialDay?: string }) {
   const { data: cars } = useCars()
   const { data: categories } = useCarCategories()
   const { data: routes } = useRoutes()
-  const activeRoutes = useMemo(() => sortRoutes((routes ?? []).filter((r) => r.active)), [routes])
+  const activeRoutes = useMemo(() => sortRoutes((routes ?? []).filter((r) => routeLiveOn(r, day))), [routes, day]) // csak az ezen a napon érvényes járatok
   const slotRoutes = useMemo(() => activeRoutes.filter((r) => !r.is_relief), [activeRoutes])
   const routeCode = (id: string | null | undefined) => (routes ?? []).find((r) => r.id === id)?.code ?? null
 

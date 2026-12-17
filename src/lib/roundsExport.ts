@@ -1,3 +1,5 @@
+import { planValidFrom } from './planValidFrom'
+import { routeLiveBetween } from './routeValidity'
 // Napi járatszám-tábla (a megbízó „Alapadat táblák” formátuma): soronként egy útvonal,
 // naponként két oszlop — DPO db (éjszakai indulás, nálunk az 1. kör) és SD db
 // (same day, hajnali 5:30-as indulás, nálunk a 2. kör) —, a végén összesítés.
@@ -13,7 +15,7 @@ export interface RoundShift {
   // Box-kategóriás autó (járat nélküli Box-sor is körnek számít → „járat nélkül” sor)
   isBox: boolean
 }
-export interface RouteLike { id: string; code: string; active: boolean; is_relief: boolean }
+export interface RouteLike { id: string; code: string; active: boolean; is_relief: boolean; valid_from?: string | null; valid_to?: string | null }
 export interface RoundsRow {
   label: string; dpo: (number | null)[]; sd: (number | null)[]; dpoTotal: number; sdTotal: number
   // km a körök után (üres, ahol nem ment kör vagy a járat hossza nem ismert)
@@ -25,12 +27,6 @@ export interface RoundsTable { ym: string; days: string[]; rows: RoundsRow[]; dp
 // A terv érvényességének kezdete a feltöltött fájl nevében álló dátum („Utod 26-11-27.xlsx” → 2026-11-27),
 // ennek hiányában a feltöltés napja. Ha a nap előtt még nem volt km-es terv, a legkorábbi ismert km számít.
 export interface PlanVersionLike { route_id: string | null; source: string | null; imported_at: string; plan_km: number | string | null }
-export function planValidFrom(v: { source: string | null; imported_at: string }): string {
-  const m = (v.source ?? '').match(/(\d{2})-(\d{2})-(\d{2})/)
-  if (m) return `20${m[1]}-${m[2]}-${m[3]}`
-  const d = new Date(v.imported_at)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
 export function planKmResolver(versions: PlanVersionLike[]): (routeId: string, day: string) => number | null {
   const byRoute = new Map<string, { from: string; km: number }[]>()
   for (const v of versions) {
@@ -70,7 +66,7 @@ export function buildRoundsTable(ym: string, routes: RouteLike[], shifts: RoundS
 
   const rowOf = new Map<string, RoundsRow>()
   const listed = routes
-    .filter((r) => used.has(r.id) || (r.active && !r.is_relief))
+    .filter((r) => used.has(r.id) || (!r.is_relief && routeLiveBetween(r, days[0], days[days.length - 1])))
     .sort((a, b) => a.code.localeCompare(b.code, 'hu'))
   const empty = (): (number | null)[] => days.map(() => null)
   const newRow = (text: string): RoundsRow => ({ label: text, dpo: blank(), sd: blank(), dpoTotal: 0, sdTotal: 0, dpoKm: empty(), sdKm: empty(), dpoKmTotal: 0, sdKmTotal: 0 })

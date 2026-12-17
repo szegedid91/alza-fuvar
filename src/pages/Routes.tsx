@@ -15,6 +15,38 @@ import RouteBoxSearch from '../components/RouteBoxSearch'
 import ConfirmButton from '../components/ConfirmButton'
 import Icon from '../components/Icon'
 import { errMsg } from '../lib/errors'
+import { workDayISO } from '../lib/workDay'
+import { groupByValidity, PHASE_LABEL, routePhase, validityText } from '../lib/routeValidity'
+
+// Mettől meddig él a járat (vagy egy járat-csoport): első és utolsó beosztás-nap; üresen nincs korlát
+function ValidityEditor({ ids, from, to, onDone }: { ids: string[]; from: string | null; to: string | null; onDone: () => void }) {
+  const qc = useQueryClient()
+  const [f, setF] = useState(from ?? '')
+  const [t, setT] = useState(to ?? '')
+  const save = useMutation({
+    mutationFn: async () => {
+      if (f && t && f > t) throw new Error('Az utolsó nap nem lehet korábbi az elsőnél.')
+      const { data, error } = await supabase.from('route_names').update({ valid_from: f || null, valid_to: t || null }).in('id', ids).select('id')
+      if (error) throw error
+      if ((data ?? []).length !== ids.length) throw new Error('A járat nem módosítható')
+    },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['route-names'] }); onDone() },
+  })
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="grid-2">
+        <div className="field"><label>Első nap</label><input className="input" type="date" value={f} onChange={(e) => setF(e.target.value)} /></div>
+        <div className="field"><label>Utolsó nap</label><input className="input" type="date" value={t} onChange={(e) => setT(e.target.value)} /></div>
+      </div>
+      <div className="tiny muted">A beosztás napja számít: az előző este induló éjszakai kör is ehhez a naphoz tartozik. Üresen hagyva nincs korlát.</div>
+      {save.isError && <div className="alert error">{errMsg(save.error, 'Nem sikerült menteni')}</div>}
+      <div className="row" style={{ gap: 6 }}>
+        <button type="button" className="btn ghost sm" style={{ flex: 1 }} onClick={onDone}>Mégse</button>
+        <button type="button" className="btn sm" style={{ flex: 1 }} disabled={save.isPending} onClick={() => save.mutate()}>Mentés</button>
+      </div>
+    </div>
+  )
+}
 
 // Járatok (R, G, I…) kezelése: a beosztás Box-celláiban ezekből választható, ki
 // melyik járatot viszi; járatonként a boxok sorrendje is itt állítható
@@ -52,45 +84,64 @@ function RoutesCard() {
     onSuccess: invalidate, onError: fail,
   })
   const restore = useMutation({
-    mutationFn: async (id: string) => { const { error } = await supabase.from('route_names').update({ active: true }).eq('id', id); if (error) throw error },
+    mutationFn: async (id: string) => { const { error } = await supabase.from('route_names').update({ active: true, valid_to: null }).eq('id', id); if (error) throw error },
     onSuccess: invalidate, onError: fail,
   })
-  const list = (routes ?? []).filter((r) => r.active)
-  const retired = (routes ?? []).filter((r) => !r.active)
+  const today = workDayISO()
+  const [dating, setDating] = useState<string | null>(null) // melyik csoport (kulcs) vagy járat (azonosító) dátumát írjuk
+  const groups = groupByValidity(routes ?? [], today)
+  const current = groups.filter((g) => g.phase === 'live' || g.phase === 'upcoming')
+  const past = groups.filter((g) => g.phase === 'ended' || g.phase === 'off')
+  const list = current.flatMap((g) => g.routes)
+  const live = list.filter((r) => routePhase(r, today) === 'live')
   const editingRoute = list.find((r) => r.id === editing) ?? null
   return (
     <div className="card stack" style={{ gap: 8, padding: 12 }}>
       <button type="button" className="between" style={{ background: 'none', border: 'none', padding: 0, width: '100%', color: 'inherit', cursor: 'pointer', textAlign: 'left' }} onClick={() => setOpen((o) => !o)}>
-        <div className="card-title" style={{ margin: 0 }}><Icon name="map" />Járatok{list.length ? ` (${list.map((r) => r.code).join(', ')})` : ''}</div>
+        <div className="card-title" style={{ margin: 0 }}><Icon name="map" />Járatok{live.length ? ` (${live.map((r) => r.code).join(', ')})` : ''}</div>
         <Icon name={open ? 'chevron-up' : 'chevron-down'} className="muted" />
       </button>
       {open && (
         <>
           <div className="tiny muted">A járatok nevei (pl. R, G, I). A Box-autók celláiban körönként választható, ki melyik járatot viszi; a munkatárs a saját beosztásában látja. Egy járatot egy napon egy körben csak egy autó vihet. A járat nevére koppintva a boxok sorrendje állítható — a futár ebből navigál.</div>
-          <div className="chips">
-            {list.map((r) => (
-              <span key={r.id} className={`chip ${editing === r.id ? 'active' : ''}`} style={{ gap: 4, paddingRight: 6 }}>
-                <button type="button" onClick={() => setEditing((e) => (e === r.id ? null : r.id))} style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', fontWeight: 700 }}>
-                  {r.code}{r.is_relief ? <span className="tiny muted"> (mentesítő)</span> : null} <span className="tiny muted">· {stopsByRoute?.[r.id]?.length ?? 0} box</span>
-                </button>
-                <ConfirmButton className="btn ghost sm auto" confirmLabel="Levétel?" disabled={remove.isPending} onConfirm={() => remove.mutate(r.id)} style={{ minHeight: 24, padding: '0 4px' }}>
-                  <Icon name="x" size={12} />
-                </ConfirmButton>
-              </span>
-            ))}
-            {list.length === 0 && <span className="tiny muted">Még nincs járat megadva.</span>}
-          </div>
-          {retired.length > 0 && (
-            <div className="stack" style={{ gap: 4 }}>
-              <div className="tiny muted">Kivezetett járatok: a beosztásban nem választhatók, az eddigi köreik és riportjaik megvannak.</div>
+          {current.map((g) => (
+            <div key={g.key} className="stack" style={{ gap: 6, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+              <div className="between" style={{ gap: 8 }}>
+                <div className="small"><strong>{PHASE_LABEL[g.phase]}</strong> <span className="muted">· {validityText(g) || 'nincs dátum megadva'}</span></div>
+                <button type="button" className="btn ghost sm auto" style={{ minHeight: 30, padding: '0 10px', flexShrink: 0 }} onClick={() => setDating((d) => (d === g.key ? null : g.key))}><Icon name="calendar" size={14} />Dátum</button>
+              </div>
+              {dating === g.key && <ValidityEditor key={g.key} ids={g.routes.map((r) => r.id)} from={g.valid_from} to={g.valid_to} onDone={() => setDating(null)} />}
               <div className="chips">
-                {retired.map((r) => (
-                  <span key={r.id} className="chip" style={{ gap: 6, paddingRight: 6 }}>
-                    <span className="muted" style={{ fontWeight: 700 }}>{r.code}</span>
-                    <ConfirmButton className="btn ghost sm auto" confirmLabel="Biztos?" disabled={restore.isPending} onConfirm={() => restore.mutate(r.id)} style={{ minHeight: 24, padding: '0 6px' }}>Vissza</ConfirmButton>
+                {g.routes.map((r) => (
+                  <span key={r.id} className={`chip ${editing === r.id ? 'active' : ''}`} style={{ gap: 4, paddingRight: 6 }}>
+                    <button type="button" onClick={() => setEditing((e) => (e === r.id ? null : r.id))} style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', fontWeight: 700 }}>
+                      {r.code}{r.is_relief ? <span className="tiny muted"> (mentesítő)</span> : null} <span className="tiny muted">· {stopsByRoute?.[r.id]?.length ?? 0} box</span>
+                    </button>
+                    <ConfirmButton className="btn ghost sm auto" confirmLabel="Levétel?" disabled={remove.isPending} onConfirm={() => remove.mutate(r.id)} style={{ minHeight: 24, padding: '0 4px' }}>
+                      <Icon name="x" size={12} />
+                    </ConfirmButton>
                   </span>
                 ))}
               </div>
+            </div>
+          ))}
+          {list.length === 0 && <span className="tiny muted">Még nincs élő járat.</span>}
+          {past.length > 0 && (
+            <div className="stack" style={{ gap: 6, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+              <div className="tiny muted">Régi járatok: már nem oszthatók be, az eddigi köreik és riportjaik megvannak.</div>
+              {past.map((g) => (
+                <div key={g.key} className="stack" style={{ gap: 4 }}>
+                  <div className="tiny"><strong>{PHASE_LABEL[g.phase]}</strong>{validityText(g) ? <span className="muted"> · {validityText(g)}</span> : null}</div>
+                  <div className="chips">
+                    {g.routes.map((r) => (
+                      <span key={r.id} className="chip" style={{ gap: 6, paddingRight: 6 }}>
+                        <span className="muted" style={{ fontWeight: 700 }}>{r.code}</span>
+                        <ConfirmButton className="btn ghost sm auto" confirmLabel="Biztos?" disabled={restore.isPending} onConfirm={() => restore.mutate(r.id)} style={{ minHeight: 24, padding: '0 6px' }}>Vissza</ConfirmButton>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
           <div style={{ display: 'flex', gap: 6 }}>
@@ -98,6 +149,13 @@ function RoutesCard() {
               onKeyDown={(e) => { if (e.key === 'Enter' && code.trim()) add.mutate() }} />
             <button className="btn sm auto" style={{ minHeight: 38 }} disabled={!code.trim() || add.isPending} onClick={() => add.mutate()} aria-label="Járat hozzáadása"><Icon name="plus" size={16} /></button>
           </div>
+          {editingRoute && (
+            <div className="between" style={{ gap: 8 }}>
+              <div className="small"><strong>{editingRoute.code} járat</strong> <span className="muted">· {validityText(editingRoute) || 'nincs dátum megadva'}</span></div>
+              <button type="button" className="btn ghost sm auto" style={{ flexShrink: 0 }} onClick={() => setDating((d) => (d === editingRoute.id ? null : editingRoute.id))}>Csak ennek a dátuma</button>
+            </div>
+          )}
+          {editingRoute && dating === editingRoute.id && <ValidityEditor key={editingRoute.id} ids={[editingRoute.id]} from={editingRoute.valid_from} to={editingRoute.valid_to} onDone={() => setDating(null)} />}
           {editingRoute && <RouteStopsEditor route={editingRoute} />}
           {err && <div className="alert error">{err}</div>}
         </>

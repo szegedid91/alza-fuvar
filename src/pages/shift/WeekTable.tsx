@@ -23,6 +23,7 @@ import { nextShiftValues, isEmptyShift, linkedMorningEdit, routePairs, type Shif
 import { accountingView, roundDay, NIGHT_START, MORNING_START } from '../../lib/payroll'
 import { saveShiftCell } from '../../lib/shiftSave'
 import { scheduleWarnings, warningLine, crewConflicts, conflictKey } from '../../lib/dayPlan'
+import { routeLiveOn } from '../../lib/routeValidity'
 import { useRealtimeInvalidate } from '../../hooks/useRealtime'
 import { navKey, navTarget, type NavDir } from '../../lib/weekNav'
 
@@ -62,7 +63,8 @@ export default function WeekTable() {
   const { data: categories } = useCarCategories()
   // Névvel ellátott körök (R, G, I…) — ha vannak, a cellában körönként választható
   const { data: routes } = useRoutes()
-  const activeRoutes = useMemo(() => (routes ?? []).filter((r) => r.active), [routes])
+  // az adott munkanapon érvényes járatok (váltáskor napra pontosan cserélődik a lista)
+  const routesOn = (wd: string) => (routes ?? []).filter((r) => routeLiveOn(r, wd))
   const routeCode = (id: string | null | undefined) => (routes ?? []).find((r) => r.id === id)?.code ?? null
   // Egy kört egy napon KÖRÖNKÉNT csak egy autó vihet: az adott körben más autónál
   // már beírt körök foglaltak (a másik körben szabadon választható)
@@ -359,7 +361,7 @@ export default function WeekTable() {
     if (slot.kind !== 'night') return
     const link = linkedMorningEdit(before, shiftAt(carId, slot.wd, 2) ?? null, field, value, (nightRoute) => {
       const to = pairHints.get(nightRoute)
-      return to && activeRoutes.some((r) => r.id === to) && !takenRoutes(slot.wd, 2, carId).has(to) ? to : null
+      return to && routesOn(slot.wd).some((r) => r.id === to) && !takenRoutes(slot.wd, 2, carId).has(to) ? to : null
     })
     if (link) void setCell(carId, slot.wd, 2, link.field as Field | 'route_id', link.value, link.extra, true)
   }
@@ -740,14 +742,14 @@ export default function WeekTable() {
                                         <span className="tiny muted" style={{ fontSize: 9, fontWeight: 700, paddingLeft: 2, whiteSpace: 'nowrap' }}>{slot.kind === 'legacy' ? '2. kör' : '1. kör'}</span>
                                       )}
                                     </span>
-                                    {boxSlot && activeRoutes.length > 0 && (
+                                    {boxSlot && (routes ?? []).length > 0 && (
                                       // Melyik járatot viszi (R, G, I…)
                                       <select className="select" value={s?.route_id ?? ''} disabled={locked || blocked} title={slot.kind === 'night' ? 'Éjszakai járat' : 'Reggeli járat'}
                                         style={{ minHeight: 20, height: 20, padding: '0 16px 0 4px', fontSize: 10, borderRadius: 6, width: 'auto', maxWidth: 70, fontWeight: 700 }}
                                         onChange={(e) => editSlot(carId, slot, 'route_id', e.target.value)}>
                                         <option value="">— járat —</option>
-                                        {(() => { const taken = takenRoutes(slot.wd, slot.round, carId); return activeRoutes.map((r) => { const by = taken.get(r.id); return <option key={r.id} value={r.id} disabled={!!by}>{by ? `${r.code} — ${by}` : r.code}</option> }) })()}
-                                        {s?.route_id && !activeRoutes.some((r) => r.id === s.route_id) && <option value={s.route_id}>{routeCode(s.route_id) ?? '?'}</option>}
+                                        {(() => { const taken = takenRoutes(slot.wd, slot.round, carId); return routesOn(slot.wd).map((r) => { const by = taken.get(r.id); return <option key={r.id} value={r.id} disabled={!!by}>{by ? `${r.code} — ${by}` : r.code}</option> }) })()}
+                                        {s?.route_id && !routesOn(slot.wd).some((r) => r.id === s.route_id) && <option value={s.route_id}>{routeCode(s.route_id) ?? '?'}</option>}
                                       </select>
                                     )}
                                   </div>

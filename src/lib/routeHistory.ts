@@ -1,3 +1,4 @@
+import { planValidFrom } from './planValidFrom'
 // Járatterv-verziók összevetése: feltöltésről feltöltésre mi változott (boxok, áthelyezés, sorrend, idők).
 export interface VersionStop { box_id: string | null; code: string | null; name: string | null; eta: string | null; etd: string | null; deadline: string | null; lat?: number | null; lng?: number | null; dist_km?: number | null }
 export interface PlanVersion { id: string; route_id: string | null; code: string; source: string | null; imported_at: string; imported_by: string | null; planned_start: string | null; planned_end: string | null; stops: VersionStop[]; plan_km?: number | null; back_km?: number | null }
@@ -19,12 +20,66 @@ export function groupUploads(versions: PlanVersion[], windowMs = 10 * 60_000): U
 // Egy feltöltés nem mindig tartalmaz minden járatot: ha ugyanazt a fájlt töltik fel újra és csak egy járat változott
 // (a többi verziója helyben frissül), vagy a fájlban csak egy járat van, a többi járat NEM szűnt meg — az előző
 // állapotával él tovább. Ezért minden feltöltéshez hozzávesszük az addig ismert, de most nem érintett járatokat.
-export function withCarriedRoutes(uploads: Upload[]): Upload[] {
+// KIVÉVE ami tényleg megszűnt: az utolsó napja a feltöltés érvénybe lépése előtt van, vagy kézzel kivezették és
+// később sem kapott új tervet (járat-váltás: R, G, I, J helyett S, T, U, AB).
+export interface RouteMeta { id: string; code: string; active: boolean; valid_from?: string | null; valid_to?: string | null; sort_order?: number | null }
+export function withCarriedRoutes(uploads: Upload[], metas?: RouteMeta[]): Upload[] {
+  const byCode = new Map((metas ?? []).map((m) => [m.code, m]))
   const state = new Map<string, PlanVersion>()
-  return uploads.map((u) => {
+  return uploads.map((u, i) => {
+    const day = effectiveDay(u, metas)
     for (const r of u.routes) state.set(r.code, r)
+    if (metas) for (const code of [...state.keys()]) {
+      if (u.routes.some((r) => r.code === code)) continue
+      const m = byCode.get(code)
+      const later = uploads.slice(i + 1).some((x) => x.routes.some((r) => r.code === code))
+      if ((m?.valid_to && m.valid_to < day) || (!m?.active && !later)) state.delete(code)
+    }
     return { ...u, routes: [...state.values()].sort((a, b) => a.code.localeCompare(b.code)) }
   })
+}
+
+// Melyik naptól érvényes a feltöltés: a fájl nevében álló dátum; ha nincs, az új járatainak első napja;
+// ha az sincs, a feltöltés napja (known: false — a kezdőnapot még meg kell adni)
+export function uploadStart(u: Upload, metas?: RouteMeta[]): { day: string; known: boolean } {
+  const day = planValidFrom({ source: u.source, imported_at: u.at })
+  if (/\d{2}-\d{2}-\d{2}/.test(u.source ?? '')) return { day, known: true }
+  const from = u.routes.map((r) => metas?.find((m) => m.code === r.code)?.valid_from).filter((x): x is string => !!x && x >= day).sort()
+  return from.length > 0 ? { day: from[0], known: true } : { day, known: false }
+}
+const effectiveDay = (u: Upload, metas?: RouteMeta[]) => uploadStart(u, metas).day
+
+// Járat × feltöltés tábla: soronként egy járat, oszloponként egy feltöltés. Felül a legutóbbi tervben élők
+// (a járatok megszokott sorrendjében), alul a megszűntek.
+export interface MatrixCell { boxes: number; km: number | null; dBoxes: number | null; dKm: number | null; state: 'first' | 'new' | 'kept' | 'ended' }
+export interface MatrixRow { code: string; alive: boolean; cells: (MatrixCell | null)[] }
+export interface RouteMatrix { rows: MatrixRow[]; totals: { routes: number; boxes: number; km: number | null }[] }
+export function routeMatrix(uploads: Upload[], metas?: RouteMeta[]): RouteMatrix {
+  const order = new Map((metas ?? []).map((m) => [m.code, m.sort_order ?? 999]))
+  const codes = [...new Set(uploads.flatMap((u) => u.routes.map((r) => r.code)))]
+  const find = (i: number, code: string) => uploads[i]?.routes.find((r) => r.code === code)
+  const kmOf = (v?: PlanVersion) => (v?.plan_km != null ? Number(v.plan_km) : null)
+  const rows = codes.map((code): MatrixRow => ({
+    code, alive: !!find(uploads.length - 1, code),
+    cells: uploads.map((_, i) => {
+      const c = find(i, code), p = i > 0 ? find(i - 1, code) : undefined
+      if (!c) return p ? { boxes: 0, km: null, dBoxes: null, dKm: null, state: 'ended' } : null
+      const km = kmOf(c), pkm = kmOf(p)
+      return { boxes: c.stops.length, km, dBoxes: p ? c.stops.length - p.stops.length : null, dKm: km != null && pkm != null ? Math.round((km - pkm) * 10) / 10 : null, state: i === 0 ? 'first' : p ? 'kept' : 'new' }
+    }),
+  })).sort((a, b) => Number(b.alive) - Number(a.alive) || (order.get(a.code) ?? 999) - (order.get(b.code) ?? 999) || a.code.localeCompare(b.code, 'hu'))
+  const totals = uploads.map((u) => {
+    const kms = u.routes.map(kmOf)
+    return { routes: u.routes.length, boxes: u.routes.reduce((n, r) => n + r.stops.length, 0), km: kms.length > 0 && kms.every((k) => k != null) ? kms.reduce<number>((a, k) => a + k!, 0) : null }
+  })
+  return { rows, totals }
+}
+
+// „15 a G járatról, 3 az I járatról, 1 új” — honnan jött / hová ment a járat boxainak listája
+export function flowCounts(items: (string | null)[]): { route: string | null; n: number }[] {
+  const m = new Map<string | null, number>()
+  for (const x of items) m.set(x, (m.get(x) ?? 0) + 1)
+  return [...m].map(([route, n]) => ({ route, n })).sort((a, b) => Number(a.route == null) - Number(b.route == null) || b.n - a.n)
 }
 
 const stopKey = (s: VersionStop) => s.code ?? s.box_id ?? '?'

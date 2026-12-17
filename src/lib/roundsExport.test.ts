@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { buildRoundsTable, roundsSheetModel, roundsStyledSheet, roundsBlocks, planKmResolver, planValidFrom, daysOfMonth, excelSerial, NO_ROUTE_LABEL, type RoundShift } from './roundsExport'
+import { buildRoundsTable, roundsSheetModel, roundsStyledSheet, roundsBlocks, planKmResolver, daysOfMonth, excelSerial, NO_ROUTE_LABEL, type RoundShift } from './roundsExport'
+import { planValidFrom } from './planValidFrom'
 
 const routes = [
   { id: 'r', code: 'R', active: true, is_relief: false },

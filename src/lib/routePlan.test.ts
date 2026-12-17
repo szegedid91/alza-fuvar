@@ -91,8 +91,9 @@ describe('planFromSheets — a megbízó járatterv-fájljának két elrendezés
 })
 
 describe('routesMissingFromPlan — a tervből kimaradt járatok', () => {
-  it('csak az aktív, nem mentesítő járat számít kimaradtnak', () => {
-    const r = (code: string, active = true, is_relief = false) => ({ code, active, is_relief })
-    expect(routesMissingFromPlan([r('R'), r('G'), r('s'), r('I', false), r('M1', true, true)], [{ code: 'S' }, { code: 'AB' }]).map((x) => x.code)).toEqual(['R', 'G'])
+  it('csak a most élő, le nem zárt, nem mentesítő járat számít kimaradtnak', () => {
+    const r = (code: string, active = true, is_relief = false, valid_from: string | null = null, valid_to: string | null = null) => ({ code, active, is_relief, valid_from, valid_to })
+    const routes = [r('R'), r('G'), r('s'), r('I', false), r('M1', true, true), r('X', true, false, '2027-01-05'), r('Y', true, false, null, '2027-01-04')]
+    expect(routesMissingFromPlan(routes, [{ code: 'S' }, { code: 'AB' }], '2026-12-17').map((x) => x.code)).toEqual(['R', 'G'])
   })
 })

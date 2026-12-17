@@ -2052,6 +2052,8 @@ export type Database = {
           planned_end: string | null
           planned_start: string | null
           sort_order: number
+          valid_from: string | null
+          valid_to: string | null
           stops_notified_at: string | null
           workspace_id: string
           plan_back_km: number | null
@@ -2068,6 +2070,8 @@ export type Database = {
           planned_end?: string | null
           planned_start?: string | null
           sort_order?: number
+          valid_from?: string | null
+          valid_to?: string | null
           stops_notified_at?: string | null
           workspace_id: string
           plan_back_km?: number | null
@@ -2084,6 +2088,8 @@ export type Database = {
           planned_end?: string | null
           planned_start?: string | null
           sort_order?: number
+          valid_from?: string | null
+          valid_to?: string | null
           stops_notified_at?: string | null
           workspace_id?: string
           plan_back_km?: number | null

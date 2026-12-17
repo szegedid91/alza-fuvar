@@ -35,7 +35,7 @@ export function managerHubItems(isAdmin: boolean, counts?: HomeCounts): HubItem[
     hub.push({ group: 'Pénz és kimutatás', to: '/ber', icon: 'calculator', title: 'Bér / kimutatás', desc: 'Bér, hónapzárás, Excel' })
     hub.push({ group: 'Pénz és kimutatás', to: '/statisztika', icon: 'target', title: 'Statisztika', desc: 'Átlagok, rangsorok' })
     hub.push({ group: 'Előzmények', to: '/naplo', icon: 'scroll', title: 'Napló', desc: 'Ki mit módosított' })
-    hub.push({ group: 'Előzmények', to: '/jarat-valtozasok', icon: 'map', title: 'Járat-változások', desc: 'Feltöltésről feltöltésre, diagramokkal' })
+    hub.push({ group: 'Előzmények', to: '/jarat-valtozasok', icon: 'map', title: 'Járat-változások', desc: 'Melyik járat mikor él, és mi változott benne' })
   }
   return hub
 }

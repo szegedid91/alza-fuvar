@@ -4,6 +4,7 @@
 // EGY BEOSZTÁS-NAP (munkanap, work_date = D): az XL párosok D napján dolgoznak; a Box-műszak ÉJSZAKAI köre
 // (1. kör) az ELŐZŐ este indul, a REGGELI (2. kör) D reggelén — ahogy a csoportba is kimegy: „Beosztás D”.
 import { addDays } from './calendar'
+import { routeLiveOn } from './routeValidity'
 
 export interface PlanShift {
   id?: string
@@ -16,7 +17,7 @@ export interface PlanShift {
   route_id: string | null
   is_box: boolean | null
 }
-export interface PlanRoute { id: string; code: string; active: boolean; is_relief?: boolean | null; sort_order?: number | null }
+export interface PlanRoute { id: string; code: string; active: boolean; is_relief?: boolean | null; sort_order?: number | null; valid_from?: string | null; valid_to?: string | null }
 
 const isNight = (s: PlanShift) => !!s.is_box && (s.round ?? 1) === 1
 const isMorning = (s: PlanShift) => !!s.is_box && (s.round ?? 1) === 2
@@ -59,9 +60,10 @@ export function scheduleWarnings(shifts: PlanShift[], o: {
   const out: PlanWarning[] = []
   const byDay = new Map<string, PlanShift[]>()
   for (const s of shifts) { if (!byDay.has(s.work_date)) byDay.set(s.work_date, []); byDay.get(s.work_date)!.push(s) }
-  const required = sortRoutes(o.routes.filter((r) => r.active && !r.is_relief))
+  const candidates = sortRoutes(o.routes.filter((r) => r.active && !r.is_relief))
   for (const [d, rows] of [...byDay].sort(([a], [b]) => a.localeCompare(b))) {
     const eve = addDays(d, -1)
+    const required = candidates.filter((r) => routeLiveOn(r, d)) // csak az aznap érvényes járatokra kell ember
     // ugyanaz az ember EGYSZERRE több autón (az éjszakai és a másnap reggeli kör között lehet autót váltani — az nem ütközés)
     for (const [k, cs] of crewConflicts(rows)) {
       const [, band, uid] = k.split('|')

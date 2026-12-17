@@ -3,18 +3,23 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { supabase } from '../lib/supabase'
 import { useWorkspace } from '../context/WorkspaceContext'
+import { useRoutes } from '../hooks/useRoutes'
 import { resolveNames } from '../lib/names'
 import { formatDateTime } from '../lib/labels'
-import { boxLabel, diffUploads, groupUploads, withCarriedRoutes, hm, type PlanVersion, type Upload, type UploadDiff } from '../lib/routeHistory'
+import { workDayISO } from '../lib/workDay'
+import { dotDate, groupByValidity, PHASE_LABEL, validityText } from '../lib/routeValidity'
+import { boxLabel, diffUploads, flowCounts, groupUploads, routeMatrix, uploadStart, withCarriedRoutes, hm, type MatrixCell, type PlanVersion, type RouteMatrix, type RouteMeta, type Upload, type UploadDiff } from '../lib/routeHistory'
 import Icon from '../components/Icon'
 import Skeleton from '../components/Skeleton'
 import { errMsg } from '../lib/errors'
 
-// Járat-változások (admin): minden járatterv-feltöltés pillanatképe, és feltöltésről feltöltésre
-// mi változott — boxok száma járatonként, új / lekerült / áthelyezett boxok, sorrend, tervezett idők.
+// Járat-változások (admin): melyik járat mikor él, és feltöltésről feltöltésre mi változott benne.
+// Járatonként EGY SOR, feltöltésenként egy oszlop — 15 járatnál is olvasható (nem színek különböztetik meg a járatokat).
 export default function RouteChanges() {
   const { currentWorkspaceId } = useWorkspace()
+  const { data: routeNames } = useRoutes()
   const [sel, setSel] = useState<string | null>(null)
+  const [allUploads, setAllUploads] = useState(false)
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['route-plan-versions', currentWorkspaceId],
     enabled: !!currentWorkspaceId,
@@ -27,221 +32,172 @@ export default function RouteChanges() {
       return { versions, names }
     },
   })
-  // a feltöltésből kimaradt, változatlan járatok az előző állapotukkal számítanak (nem „megszűnt”)
-  const uploads = useMemo(() => withCarriedRoutes(groupUploads(data?.versions ?? [])), [data])
+  const metas: RouteMeta[] | undefined = routeNames
+  // a feltöltésből kimaradt, de élő járatok az előző állapotukkal számítanak; a megszűntek kikerülnek
+  const uploads = useMemo(() => withCarriedRoutes(groupUploads(data?.versions ?? []), metas), [data, metas])
+  const starts = useMemo(() => groupUploads(data?.versions ?? []).map((u) => uploadStart(u, metas)), [data, metas])
   const diffs = useMemo(() => uploads.map((u, i) => diffUploads(i > 0 ? uploads[i - 1] : null, u)), [uploads])
-  const routeCodes = useMemo(() => [...new Set(uploads.flatMap((u) => u.routes.map((r) => r.code)))].sort(), [uploads])
-  // Km járatonként: CSAK a betöltött tervfájl (az Alza táblázata) közúti km-e — légvonalat nem számolunk.
-  // Ahol a feltöltéshez nincs km a fájlból (régebbi betöltés), ott nincs szám.
-  const kmOf = useMemo(() => {
-    const m = new Map<string, number | null>()
-    for (const u of uploads) for (const v of u.routes) m.set(v.id, v.plan_km != null ? Number(v.plan_km) : null)
-    return m
-  }, [uploads])
-  const uploadKm = (u: Upload) => {
-    const ks = u.routes.map((v) => kmOf.get(v.id)).filter((k): k is number => k != null)
-    if (ks.length !== u.routes.length || !ks.length) return null // csak teljes feltöltésre adunk összeget
-    const total = ks.reduce((a, b) => a + b, 0)
-    return { total, avg: total / ks.length }
-  }
-  const selIdx = Math.max(0, sel ? uploads.findIndex((u) => u.key === sel) : uploads.length - 1)
+  const matrix = useMemo(() => routeMatrix(uploads, metas), [uploads, metas])
+  const groups = useMemo(() => groupByValidity((routeNames ?? []).filter((r) => !r.is_relief), workDayISO()), [routeNames])
 
-  if (isLoading) return <div className="stack"><h2>Járat-változások</h2><Skeleton rows={6} /></div>
+  if (isLoading || !routeNames) return <div className="stack"><h2>Járat-változások</h2><Skeleton rows={6} /></div>
   if (isError) return <div className="stack"><h2>Járat-változások</h2><div className="alert error">{errMsg(error, 'Nem sikerült betölteni')}</div></div>
   if (uploads.length === 0) return (
     <div className="stack"><h2>Járat-változások</h2>
       <div className="empty"><span className="ico"><Icon name="map" size={40} /></span>Még nincs betöltött járatterv. <Link to="/jaratok">Járatok</Link></div>
     </div>
   )
-  const cur = uploads[selIdx], curDiff = diffs[selIdx], prev = selIdx > 0 ? uploads[selIdx - 1] : null
+  const found = sel ? uploads.findIndex((u) => u.key === sel) : -1
+  const selIdx = found >= 0 ? found : uploads.length - 1
+  const newestFirst = uploads.map((_, i) => i).reverse()
+  const shown = allUploads ? newestFirst : newestFirst.filter((i, n) => n < 4 || i === selIdx)
 
   return (
-    <div className="stack">
+    <div className="stack rch">
       <h2>Járat-változások</h2>
-      <p className="small muted" style={{ margin: 0 }}>Minden járatterv-feltöltés (csütörtöki xlsx) pillanatképe megmarad; itt látod, feltöltésről feltöltésre mi változott: boxok száma, új és lekerült boxok, járatok közti áthelyezés, sorrend és a tervezett idők.</p>
 
-      <div className="card stack" style={{ gap: 8 }}>
-        <div className="card-title" style={{ margin: 0 }}><Icon name="bar-chart" />Boxok száma járatonként, feltöltésenként</div>
-        <StackedBars uploads={uploads} codes={routeCodes} />
-        <Legend codes={routeCodes} />
-      </div>
-
-      <div className="card stack" style={{ gap: 8 }}>
-        <div className="card-title" style={{ margin: 0 }}><Icon name="navigation" />Km járatonként, feltöltésenként</div>
-        <KmBars uploads={uploads} codes={routeCodes} kmOf={kmOf} />
-        <Legend codes={routeCodes} />
-        <div className="tiny muted">A járat hossza a betöltött tervfájl (az Alza táblázata) szerint: raktár → boxok → raktár. Az oszlop felett a járat km-e; a feltöltés alatt az összes és a járatonkénti átlag. Ahol nincs oszlop, ahhoz a feltöltéshez nincs km a táblázatból — ugyanannak a fájlnak az újratöltése pótolja.</div>
-      </div>
-
-      <div className="card stack" style={{ gap: 8 }}>
-        <div className="card-title" style={{ margin: 0 }}><Icon name="trending-up" />Változások feltöltésenként</div>
-        <ChangeBars uploads={uploads} diffs={diffs} />
-        <div className="chips" style={{ gap: 6 }}>
-          {CHANGE_KEYS.map((k) => <span key={k.key} className="tiny row" style={{ gap: 4 }}><span style={{ width: 10, height: 10, borderRadius: 2, background: k.color, display: 'inline-block' }} />{k.label}</span>)}
+      <div className="card stack" style={{ gap: 0 }}>
+        <div className="between" style={{ marginBottom: 4 }}>
+          <div className="card-title" style={{ margin: 0 }}><Icon name="calendar" />Melyik járat mikor él</div>
+          <Link to="/jaratok" className="tiny">Dátumok a Járatoknál</Link>
         </div>
-        <div className="tiny muted">Új = sehol nem volt a korábbi tervben; lekerült = sehol sincs az újban; áthelyezett = másik járatba került; sorrend = közös box, amelynek változott a helye; idő = közös box, más tervezett érkezéssel.</div>
+        {groups.map((g) => (
+          <div key={g.key} className="rch-phase">
+            <div className="small"><strong>{PHASE_LABEL[g.phase]}</strong><div className="tiny muted">{validityText(g) || (g.phase === 'live' ? 'nincs utolsó nap megadva' : 'nincs dátum megadva')}</div></div>
+            <div className="chips" style={{ gap: 6 }}>{g.routes.map((r) => <span key={r.id} className={`badge${g.phase === 'live' ? ' success' : g.phase === 'upcoming' ? ' primary' : ''}`}>{r.code}</span>)}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="card stack" style={{ gap: 8 }}>
+        <MatrixTable matrix={matrix} uploads={uploads} starts={starts} notGone={new Set(groups.filter((g) => g.phase === 'live' || g.phase === 'upcoming').flatMap((g) => g.routes.map((r) => r.code)))} selIdx={selIdx} onSelect={(i) => setSel(uploads[i].key)} />
       </div>
 
       <div className="card stack" style={{ gap: 8 }}>
         <div className="card-title" style={{ margin: 0 }}><Icon name="clock" />Feltöltések</div>
-        {uploads.map((u, i) => {
-          const d = diffs[i]
-          const active = i === selIdx
+        {shown.map((i) => {
+          const u = uploads[i], t = diffs[i].totals, m = matrix.totals[i], active = i === selIdx
           return (
-            <button key={u.key} type="button" className="between" style={{ background: active ? 'var(--primary-ghost)' : 'none', border: `1px solid ${active ? 'var(--primary)' : 'var(--border)'}`, borderRadius: 10, padding: 8, width: '100%', textAlign: 'left', color: 'inherit', cursor: 'pointer', gap: 8 }} onClick={() => setSel(u.key)}>
-              <div style={{ minWidth: 0 }}>
-                <div className="small" style={{ fontWeight: 700 }}>{formatDateTime(u.at)} <span className="muted" style={{ fontWeight: 500 }}>· {u.source ?? 'ismeretlen fájl'}</span></div>
-                <div className="tiny muted">{u.by ? data?.names[u.by] ?? '–' : '–'} · {u.routes.length} járat · {d.totals.boxes} box{i > 0 ? ` (${d.totals.boxes - d.totals.prevBoxes >= 0 ? '+' : ''}${d.totals.boxes - d.totals.prevBoxes})` : ''}{(() => { const k = uploadKm(u); return k ? ` · ${fmtKm(k.total)} km összesen, átlag ${fmtKm(k.avg)} km/járat` : ' · km: nincs a táblázatból' })()}</div>
-              </div>
-              <div className="chips" style={{ gap: 4, flexShrink: 0 }}>
-                {i === 0 ? <span className="badge">első</span> : <>
-                  {d.totals.added > 0 && <span className="badge success">+{d.totals.added}</span>}
-                  {d.totals.removed > 0 && <span className="badge danger">−{d.totals.removed}</span>}
-                  {d.totals.moved > 0 && <span className="badge warning">↔ {d.totals.moved}</span>}
-                  {d.totals.reordered > 0 && <span className="badge">sorrend {d.totals.reordered}</span>}
-                  {d.totals.etaChanged > 0 && <span className="badge">idő {d.totals.etaChanged}</span>}
-                  {d.totals.added + d.totals.removed + d.totals.moved + d.totals.reordered + d.totals.etaChanged === 0 && <span className="badge">nincs változás</span>}
-                </>}
-              </div>
+            <button key={u.key} type="button" className={`rch-upload${active ? ' on' : ''}`} aria-pressed={active} onClick={() => setSel(u.key)}>
+              <div className="small" style={{ fontWeight: 700 }}>{starts[i].known ? `Érvényes: ${dotDate(starts[i].day)}` : i === 0 ? 'Első betöltés' : 'A kezdőnap nincs megadva'}</div>
+              <div className="tiny muted">{u.source ?? 'ismeretlen fájl'} · feltöltve {formatDateTime(u.at)}{u.by ? ` · ${data?.names[u.by] ?? '–'}` : ''}</div>
+              <div className="tiny">{m.routes} járat · {m.boxes} box{m.km != null ? ` · ${fmtKm(m.km)} km` : ''}</div>
+              {i > 0 && <div className="tiny muted">{changeText(t) || 'nincs változás'}</div>}
             </button>
           )
         })}
+        {uploads.length > shown.length && <button type="button" className="btn ghost sm" onClick={() => setAllUploads(true)}>Régebbiek ({uploads.length - shown.length})</button>}
+        {allUploads && uploads.length > 4 && <button type="button" className="btn ghost sm" onClick={() => setAllUploads(false)}>Kevesebb</button>}
       </div>
 
-      <div className="card stack" style={{ gap: 10 }}>
-        <div className="card-title" style={{ margin: 0 }}><Icon name="map" />Részletek — {formatDateTime(cur.at)}{prev ? <span className="muted" style={{ fontWeight: 500 }}> (az előzőhöz, {formatDateTime(prev.at)}, képest)</span> : <span className="muted" style={{ fontWeight: 500 }}> (első betöltés)</span>}</div>
-        {curDiff.routes.map((r) => <RouteDetail key={r.code} r={r} upload={cur} km={(() => { const v = cur.routes.find((x) => x.code === r.code); return v ? kmOf.get(v.id) ?? null : null })()} prevKm={(() => { const v = prev?.routes.find((x) => x.code === r.code); return v ? kmOf.get(v.id) ?? null : null })()} />)}
-      </div>
+      <Details key={uploads[selIdx].key} upload={uploads[selIdx]} prev={selIdx > 0 ? uploads[selIdx - 1] : null} diff={diffs[selIdx]} order={matrix.rows.map((r) => r.code)}
+        title={starts[selIdx].known ? `érvényes: ${dotDate(starts[selIdx].day)}` : `feltöltve ${formatDateTime(uploads[selIdx].at)}`} />
     </div>
   )
 }
 
-const CHANGE_KEYS: { key: keyof UploadDiff['totals']; label: string; color: string }[] = [
-  { key: 'added', label: 'új', color: 'var(--success)' },
-  { key: 'removed', label: 'lekerült', color: 'var(--danger)' },
-  { key: 'moved', label: 'áthelyezett', color: 'var(--warning)' },
-  { key: 'reordered', label: 'sorrend', color: 'var(--primary)' },
-  { key: 'etaChanged', label: 'idő', color: 'var(--text-dim)' },
-]
-const routeColor = (i: number) => `hsl(${(i * 67 + 200) % 360} 65% 55%)`
 const fmtKm = (k: number) => k.toLocaleString('hu-HU', { maximumFractionDigits: 1 })
-const shortDate = (iso: string) => { const d = new Date(iso); return `${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}.` }
+const signed = (n: number) => `${n > 0 ? '+' : '−'}${fmtKm(Math.abs(n))}`
+const shortDate = (iso: string) => `${iso.slice(5, 7)}.${iso.slice(8, 10)}.`
+const changeText = (t: UploadDiff['totals']) => [
+  t.added ? `${t.added} új box` : null, t.removed ? `${t.removed} lekerült` : null, t.moved ? `${t.moved} másik járatra került` : null,
+  t.reordered ? `${t.reordered} sorrend` : null, t.etaChanged ? `${t.etaChanged} időpont` : null,
+].filter(Boolean).join(' · ')
 
-function Legend({ codes }: { codes: string[] }) {
-  return <div className="chips" style={{ gap: 8 }}>{codes.map((c, i) => <span key={c} className="tiny row" style={{ gap: 4 }}><span style={{ width: 10, height: 10, borderRadius: 2, background: routeColor(i), display: 'inline-block' }} />{c} járat</span>)}</div>
-}
-
-// Halmozott oszlopok: feltöltésenként egy oszlop, járatonként színes szelet, felül az összes
-function StackedBars({ uploads, codes }: { uploads: Upload[]; codes: string[] }) {
-  const W = 640, H = 220, padL = 32, padB = 28, padT = 18
-  const totals = uploads.map((u) => u.routes.reduce((n, r) => n + r.stops.length, 0))
-  const max = Math.max(1, ...totals)
-  const bw = Math.min(56, (W - padL - 8) / uploads.length - 12)
-  const x = (i: number) => padL + 8 + i * ((W - padL - 8) / uploads.length) + ((W - padL - 8) / uploads.length - bw) / 2
-  const y = (v: number) => padT + (H - padT - padB) * (1 - v / max)
+// Járat × feltöltés: a bal oszlop (a járat) rögzített, mellette a LEGFRISSEBB feltöltés, a régebbiek jobbra görgethetők
+function MatrixTable({ matrix, uploads, starts, notGone, selIdx, onSelect }: { notGone: Set<string>; matrix: RouteMatrix; uploads: Upload[]; starts: { day: string; known: boolean }[]; selIdx: number; onSelect: (i: number) => void }) {
+  const [unit, setUnit] = useState<'boxes' | 'km'>('boxes')
+  const cols = uploads.map((_, i) => i).reverse()
+  const val = (c: MatrixCell) => (unit === 'boxes' ? c.boxes : c.km)
+  const max = Math.max(1, ...matrix.rows.flatMap((r) => r.cells.map((c) => (c && c.state !== 'ended' ? val(c) ?? 0 : 0))))
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto' }} role="img" aria-label="Boxok száma feltöltésenként">
-      {[0, 0.5, 1].map((f) => <g key={f}><line x1={padL} x2={W} y1={y(max * f)} y2={y(max * f)} stroke="var(--border)" /><text x={padL - 4} y={y(max * f) + 4} fontSize="10" textAnchor="end" fill="var(--text-dim)">{Math.round(max * f)}</text></g>)}
-      {uploads.map((u, i) => {
-        let acc = 0
-        return (
-          <g key={u.key}>
-            {codes.map((c, ci) => {
-              const n = u.routes.find((r) => r.code === c)?.stops.length ?? 0
-              if (!n) return null
-              const y0 = y(acc + n), h = y(acc) - y(acc + n); acc += n
-              return <g key={c}><rect x={x(i)} y={y0} width={bw} height={h} fill={routeColor(ci)} rx={2}><title>{c} járat: {n} box</title></rect>{h > 12 && <text x={x(i) + bw / 2} y={y0 + h / 2 + 4} fontSize="10" textAnchor="middle" fill="#fff">{n}</text>}</g>
-            })}
-            <text x={x(i) + bw / 2} y={y(totals[i]) - 4} fontSize="11" fontWeight="700" textAnchor="middle" fill="var(--text)">{totals[i]}</text>
-            <text x={x(i) + bw / 2} y={H - 10} fontSize="10" textAnchor="middle" fill="var(--text-dim)">{shortDate(u.at)}</text>
-          </g>
-        )
-      })}
-    </svg>
+    <>
+      <div className="between" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <div className="card-title" style={{ margin: 0 }}><Icon name="bar-chart" />Járatonként, feltöltésenként</div>
+        <div className="row" style={{ gap: 6 }}>
+          {(['boxes', 'km'] as const).map((k) => <button key={k} type="button" className={`chip${unit === k ? ' active' : ''}`} aria-pressed={unit === k} onClick={() => setUnit(k)}>{k === 'boxes' ? 'Box' : 'Km'}</button>)}
+        </div>
+      </div>
+      <div className="rch-scroll">
+        <table className="rch-table">
+          <thead><tr><th scope="col">Járat</th>{cols.map((i) => (
+            <th key={uploads[i].key} scope="col" className={i === selIdx ? 'on' : ''}>
+              <button type="button" title={`${uploads[i].source ?? 'ismeretlen fájl'} — részletek lent`} onClick={() => onSelect(i)}>{shortDate(starts[i].day)}{!starts[i].known && i > 0 ? '?' : ''}</button>
+            </th>
+          ))}</tr></thead>
+          <tbody>
+            {matrix.rows.map((r) => (
+              <tr key={r.code} className={notGone.has(r.code) ? '' : 'past'}>
+                <th scope="row">{r.code}</th>
+                {cols.map((i) => {
+                  const c = r.cells[i]
+                  if (!c) return <td key={i} className={i === selIdx ? 'on' : ''} />
+                  if (c.state === 'ended') return <td key={i} className={i === selIdx ? 'on' : ''}><span className="tiny muted">megszűnt</span></td>
+                  const v = val(c), d = unit === 'boxes' ? c.dBoxes : c.dKm
+                  return (
+                    <td key={i} className={i === selIdx ? 'on' : ''} title={`${r.code} járat: ${c.boxes} box${c.km != null ? `, ${fmtKm(c.km)} km` : ''}`}>
+                      <div className="rch-val"><b>{v == null ? '–' : fmtKm(v)}</b>{c.state === 'new' ? <span>új</span> : d ? <span>{signed(d)}</span> : null}</div>
+                      <div className="rch-bar"><i style={{ width: `${((v ?? 0) / max) * 100}%` }} /></div>
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+          <tfoot><tr><th scope="row">Össz.</th>{cols.map((i) => { const t = matrix.totals[i]; const v = unit === 'boxes' ? t.boxes : t.km; return <td key={i} className={i === selIdx ? 'on' : ''}><b>{v == null ? '–' : fmtKm(v)}</b><div className="tiny muted">{t.routes} járat</div></td> })}</tr></tfoot>
+        </table>
+      </div>
+      <div className="tiny muted">Bal oldalt a legfrissebb. Az oszlop dátuma az a nap, amelytől a terv érvényes; a dátumra koppintva lent a részletek. {unit === 'km' ? 'A km a tervfájlból jön: raktár, boxok, raktár. Ahol „–” áll, ahhoz a feltöltéshez nem volt km a fájlban.' : 'A szám melletti kis érték az előző feltöltéshez képesti változás.'}{starts.some((s, i) => !s.known && i > 0) ? ' A „?” azt jelzi, hogy a kezdőnap nincs megadva, ezért a feltöltés napja látszik.' : ''}</div>
+    </>
   )
 }
 
-// Csoportos oszlopok: feltöltésenként járatonként a tervfájl km-e, alatta az összes és az átlag
-function KmBars({ uploads, codes, kmOf }: { uploads: Upload[]; codes: string[]; kmOf: Map<string, number | null> }) {
-  const W = 640, H = 220, padL = 32, padB = 40, padT = 16
-  const all = uploads.flatMap((u) => u.routes.map((v) => kmOf.get(v.id) ?? 0))
-  const max = Math.max(1, ...all)
-  const slot = (W - padL - 8) / uploads.length
-  const bw = Math.max(6, Math.min(26, (slot - 12) / codes.length))
-  const y = (v: number) => padT + (H - padT - padB) * (1 - v / max)
+function Details({ upload, prev, diff, order, title }: { upload: Upload; prev: Upload | null; diff: UploadDiff; order: string[]; title: string }) {
+  const rank = new Map(order.map((c, i) => [c, i]))
+  const sorted = [...diff.routes].sort((a, b) => (rank.get(a.code) ?? 999) - (rank.get(b.code) ?? 999))
+  const same = sorted.filter((r) => r.status === 'same')
+  const kmOf = (u: Upload | null, code: string) => { const k = u?.routes.find((v) => v.code === code)?.plan_km; return k != null ? Number(k) : null }
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto' }} role="img" aria-label="Km járatonként feltöltésenként">
-      {[0, 0.5, 1].map((f) => <g key={f}><line x1={padL} x2={W} y1={y(max * f)} y2={y(max * f)} stroke="var(--border)" /><text x={padL - 4} y={y(max * f) + 4} fontSize="10" textAnchor="end" fill="var(--text-dim)">{Math.round(max * f)}</text></g>)}
-      {uploads.map((u, i) => {
-        const x0 = padL + 8 + i * slot + (slot - bw * codes.length) / 2
-        const ks = u.routes.map((v) => kmOf.get(v.id)).filter((k): k is number => k != null)
-        const complete = ks.length === u.routes.length && ks.length > 0
-        const total = ks.reduce((a, b) => a + b, 0), avg = ks.length ? total / ks.length : 0
-        return (
-          <g key={u.key}>
-            {codes.map((c, ci) => {
-              const v = u.routes.find((r) => r.code === c)
-              const k = v ? kmOf.get(v.id) : undefined
-              if (k == null) return null
-              return <g key={c}><rect x={x0 + ci * bw} y={y(k)} width={bw - 2} height={y(0) - y(k)} fill={routeColor(ci)} rx={2}><title>{c} járat: {fmtKm(k)} km</title></rect><text x={x0 + ci * bw + bw / 2 - 1} y={y(k) - 3} fontSize="9" textAnchor="middle" fill="var(--text)">{Math.round(k)}</text></g>
-            })}
-            <text x={padL + 8 + i * slot + slot / 2} y={H - 22} fontSize="10" textAnchor="middle" fill="var(--text-dim)">{shortDate(u.at)}</text>
-            {complete
-              ? <text x={padL + 8 + i * slot + slot / 2} y={H - 8} fontSize="10" fontWeight="700" textAnchor="middle" fill="var(--text)">{fmtKm(total)} km · átl. {fmtKm(avg)}</text>
-              : <text x={padL + 8 + i * slot + slot / 2} y={H - 8} fontSize="10" textAnchor="middle" fill="var(--text-dim)">nincs km a táblázatból</text>}
-          </g>
-        )
-      })}
-    </svg>
+    <div className="card stack" style={{ gap: 0 }}>
+      <div className="card-title" style={{ marginBottom: 2 }}><Icon name="map" />Mi változott</div>
+      <div className="tiny muted" style={{ marginBottom: 8 }}>{upload.source ?? 'ismeretlen fájl'}, {title}{prev ? `, az előző tervhez (${prev.source ?? 'ismeretlen fájl'}) képest` : ', első betöltés'}</div>
+      {sorted.filter((r) => r.status !== 'same').map((r) => <RouteDetail key={r.code} r={r} upload={upload} first={!prev} km={kmOf(upload, r.code)} prevKm={kmOf(prev, r.code)} />)}
+      {same.length > 0 && <div className="small rch-route"><strong>Nem változott:</strong> {same.map((r) => r.code).join(', ')}</div>}
+    </div>
   )
 }
 
-// Csoportos oszlopok: feltöltésenként a változás-fajták darabszáma
-function ChangeBars({ uploads, diffs }: { uploads: Upload[]; diffs: UploadDiff[] }) {
-  const W = 640, H = 200, padL = 28, padB = 28, padT = 14
-  const max = Math.max(1, ...diffs.slice(1).flatMap((d) => CHANGE_KEYS.map((k) => d.totals[k.key])))
-  const slot = (W - padL - 8) / uploads.length
-  const bw = Math.max(4, Math.min(14, (slot - 10) / CHANGE_KEYS.length))
-  const y = (v: number) => padT + (H - padT - padB) * (1 - v / max)
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto' }} role="img" aria-label="Változások feltöltésenként">
-      {[0, 0.5, 1].map((f) => <g key={f}><line x1={padL} x2={W} y1={y(max * f)} y2={y(max * f)} stroke="var(--border)" /><text x={padL - 4} y={y(max * f) + 4} fontSize="10" textAnchor="end" fill="var(--text-dim)">{Math.round(max * f)}</text></g>)}
-      {uploads.map((u, i) => {
-        const x0 = padL + 8 + i * slot + (slot - bw * CHANGE_KEYS.length) / 2
-        return (
-          <g key={u.key}>
-            {i > 0 && CHANGE_KEYS.map((k, ki) => {
-              const v = diffs[i].totals[k.key]
-              return <g key={k.key}><rect x={x0 + ki * bw} y={y(v)} width={bw - 1} height={y(0) - y(v)} fill={k.color} rx={1}><title>{k.label}: {v}</title></rect>{v > 0 && <text x={x0 + ki * bw + bw / 2} y={y(v) - 3} fontSize="9" textAnchor="middle" fill="var(--text)">{v}</text>}</g>
-            })}
-            {i === 0 && <text x={padL + 8 + i * slot + slot / 2} y={y(0) - 6} fontSize="10" textAnchor="middle" fill="var(--text-dim)">első betöltés</text>}
-            <text x={padL + 8 + i * slot + slot / 2} y={H - 10} fontSize="10" textAnchor="middle" fill="var(--text-dim)">{shortDate(u.at)}</text>
-          </g>
-        )
-      })}
-    </svg>
-  )
-}
+const flowText = (items: (string | null)[], suffix: string, none: string) => flowCounts(items).map((f) => (f.route ? `${f.route} ${suffix}: ${f.n} box` : `${none}: ${f.n} box`)).join(', ')
 
-function RouteDetail({ r, upload, km, prevKm }: { r: UploadDiff['routes'][number]; upload: Upload; km: number | null; prevKm: number | null }) {
-  const [open, setOpen] = useState(r.status !== 'same')
+function RouteDetail({ r, upload, first, km, prevKm }: { r: UploadDiff['routes'][number]; upload: Upload; first: boolean; km: number | null; prevKm: number | null }) {
+  const [open, setOpen] = useState(false)
   const ver = upload.routes.find((v) => v.code === r.code)
-  const badge = r.status === 'new' ? <span className="badge success">új járat</span> : r.status === 'removed' ? <span className="badge danger">megszűnt</span> : r.status === 'same' ? <span className="badge">nincs változás</span> : <span className="badge warning">változott</span>
   const shift = r.etaShifts.length ? Math.round(r.etaShifts.reduce((n, s) => n + s.minutes, 0) / r.etaShifts.length) : 0
+  const facts = r.status === 'removed' ? `${r.prevCount} box volt rajta`
+    : [`${r.status === 'changed' && r.prevCount !== r.count ? `${r.prevCount} helyett ` : ''}${r.count} box`,
+      km != null ? `${prevKm != null && Math.abs(prevKm - km) >= 0.05 ? `${fmtKm(prevKm)} helyett ` : ''}${fmtKm(km)} km` : null,
+      ver?.planned_start ? `${hm(ver.planned_start)}–${ver.planned_end ? hm(ver.planned_end) : '?'}` : null].filter(Boolean).join(' · ')
+  // egy mondatban a lényeg; a box-kódok a lenyitott részben
+  const summary = r.status === 'removed' ? flowText(r.removed.map((x) => x.to), 'járatra', 'lekerült')
+    : first ? '' : r.status === 'new' ? flowText(r.added.map((x) => x.from), 'járatról', 'új cím')
+      : [r.added.length ? `+${r.added.length} box` : null, r.removed.length ? `−${r.removed.length} box` : null, r.reordered ? `${r.reordered} sorrend` : null, r.etaShifts.length ? `${r.etaShifts.length} időpont` : null, r.startFrom !== r.startTo ? `indulás ${hm(r.startFrom)} helyett ${hm(r.startTo)}` : null].filter(Boolean).join(' · ')
   return (
-    <div className="stack" style={{ gap: 4, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
-      <button type="button" className="between" style={{ background: 'none', border: 'none', padding: 0, width: '100%', textAlign: 'left', color: 'inherit', cursor: 'pointer', gap: 8 }} onClick={() => setOpen((o) => !o)}>
-        <div className="small" style={{ fontWeight: 800 }}>{r.code} járat <span className="muted" style={{ fontWeight: 500 }}>· {r.prevCount !== r.count && r.status !== 'new' ? `${r.prevCount} → ` : ''}{r.count} box{km != null ? ` · ${prevKm != null && Math.abs(prevKm - km) >= 0.05 ? `${fmtKm(prevKm)} → ` : ''}${fmtKm(km)} km${r.count ? ` (${fmtKm(km / r.count)} km/box)` : ''}` : ''}{ver?.planned_start ? ` · indulás ${hm(ver.planned_start)}` : ''}</span></div>
-        <div className="row" style={{ gap: 6, flexShrink: 0 }}>{badge}<Icon name={open ? 'chevron-up' : 'chevron-down'} className="muted" /></div>
+    <div className="rch-route">
+      <button type="button" className="rch-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className="rch-code">{r.code}</span>
+        <span style={{ minWidth: 0, flex: 1 }}>
+          <span className="small" style={{ display: 'block' }}>{facts}</span>
+          {summary && <span className="tiny muted" style={{ display: 'block' }}>{summary}</span>}
+        </span>
+        {!first && r.status !== 'changed' && <span className={`badge ${r.status === 'new' ? 'success' : 'danger'}`}>{r.status === 'new' ? 'új járat' : 'megszűnt'}</span>}
+        <Icon name={open ? 'chevron-up' : 'chevron-down'} className="muted" />
       </button>
       {open && (
-        <div className="stack tiny" style={{ gap: 3 }}>
-          {r.startFrom !== r.startTo && r.status === 'changed' && <div><Icon name="clock" size={12} /> Tervezett indulás: {hm(r.startFrom)} → {hm(r.startTo)}</div>}
-          {r.added.length > 0 && <div><span style={{ color: 'var(--success)', fontWeight: 700 }}>+ {r.added.length}</span> {r.added.map((a) => a.from ? `${boxLabel(a.code)} (${a.from}-ből)` : boxLabel(a.code)).join(', ')}</div>}
-          {r.removed.length > 0 && <div><span style={{ color: 'var(--danger)', fontWeight: 700 }}>− {r.removed.length}</span> {r.removed.map((x) => x.to ? `${boxLabel(x.code)} (→ ${x.to})` : boxLabel(x.code)).join(', ')}</div>}
-          {r.reordered > 0 && <div><Icon name="repeat" size={12} /> {r.reordered} box más helyre került a sorrendben</div>}
-          {r.etaShifts.length > 0 && <div><Icon name="clock" size={12} /> {r.etaShifts.length} boxnál más a tervezett érkezés (átlag {shift >= 0 ? '+' : ''}{shift} perc): {r.etaShifts.slice(0, 6).map((s) => `${s.code} ${hm(s.from)}→${hm(s.to)}`).join(', ')}{r.etaShifts.length > 6 ? '…' : ''}</div>}
-          {ver && <div className="muted" style={{ wordBreak: 'break-word' }}>Sorrend: {ver.stops.map((s, i) => `${i + 1}. ${boxLabel(s.code ?? s.box_id)}${s.eta ? ` (${hm(s.eta)})` : ''}`).join(' · ')}</div>}
+        <div className="stack tiny" style={{ gap: 6, paddingTop: 8 }}>
+          {!first && r.added.length > 0 && <div><strong>Felkerült ({r.added.length}):</strong> {r.added.map((a) => (a.from ? `${boxLabel(a.code)} (${a.from})` : boxLabel(a.code))).join(', ')}</div>}
+          {r.removed.length > 0 && <div><strong>Lekerült ({r.removed.length}):</strong> {r.removed.map((x) => (x.to ? `${boxLabel(x.code)} (${x.to})` : boxLabel(x.code))).join(', ')}</div>}
+          {r.etaShifts.length > 0 && <div><strong>Más érkezési idő ({r.etaShifts.length}, átlag {shift >= 0 ? '+' : '−'}{Math.abs(shift)} perc):</strong> {r.etaShifts.map((s) => `${boxLabel(s.code)} ${hm(s.from)} helyett ${hm(s.to)}`).join(', ')}</div>}
+          {ver && <div><strong>Sorrend:</strong><ol className="rch-stops">{ver.stops.map((s, i) => <li key={i}>{boxLabel(s.code ?? s.box_id)}{s.eta ? <span className="muted"> {hm(s.eta)}</span> : null}</li>)}</ol></div>}
         </div>
       )}
     </div>

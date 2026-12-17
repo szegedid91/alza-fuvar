@@ -4,6 +4,8 @@ import { useRoutes } from '../hooks/useRoutes'
 import { useRouteStops } from '../hooks/useRouteStops'
 import { findBoxInRoutes } from '../lib/routeLookup'
 import { hm } from '../lib/routeHistory'
+import { routePhase, validityText } from '../lib/routeValidity'
+import { workDayISO } from '../lib/workDay'
 import Icon from './Icon'
 
 // Box keresése a járatokban (csak a járatainkon lévő boxok közt): kód / név / cím → melyik járat hanyadik címe
@@ -12,7 +14,10 @@ export default function RouteBoxSearch() {
   const { data: routes } = useRoutes()
   const { data: stopsByRoute } = useRouteStops()
   const [q, setQ] = useState('')
-  const hits = useMemo(() => (q.trim().length >= 2 ? findBoxInRoutes(boxes ?? [], (routes ?? []).filter((r) => r.active), stopsByRoute ?? {}, q) : []), [boxes, routes, stopsByRoute, q])
+  // a most élő és a később induló járatok; a váltás dátuma a találat mellett látszik
+  const searchable = useMemo(() => (routes ?? []).filter((r) => ['live', 'upcoming'].includes(routePhase(r, workDayISO()))), [routes])
+  const validity = (code: string) => { const r = searchable.find((x) => x.code === code); return r ? validityText(r) : '' }
+  const hits = useMemo(() => (q.trim().length >= 2 ? findBoxInRoutes(boxes ?? [], searchable, stopsByRoute ?? {}, q) : []), [boxes, searchable, stopsByRoute, q])
   return (
     <div className="card stack" style={{ gap: 8, padding: 12 }}>
       <div className="card-title" style={{ margin: 0 }}><Icon name="search" />Box keresése a járatokban</div>
@@ -25,7 +30,7 @@ export default function RouteBoxSearch() {
           {h.placements.map((p) => (
               <div key={p.route} className="small row" style={{ gap: 6 }}>
                 <span className="badge primary">{p.route} járat</span>
-                <span><strong>{p.index}.</strong> cím a {p.total}-ből{p.eta ? ` · terv: érkezés ${hm(p.eta)}` : ''}{p.deadline ? ` · határidő ${hm(p.deadline)}` : ''}</span>
+                <span><strong>{p.index}.</strong> cím a {p.total}-ből{p.eta ? ` · terv: érkezés ${hm(p.eta)}` : ''}{p.deadline ? ` · határidő ${hm(p.deadline)}` : ''}{validity(p.route) ? <span className="muted"> · {validity(p.route)}</span> : null}</span>
               </div>
             ))}
         </div>

@@ -3,9 +3,10 @@
 // útvonalanként: rendszer szerinti és valódi indulás, járat vége, komplikációk, darabszámok.
 // Forrás: beosztás (ki melyik járaton volt), jelzések (Kiindultam / Járat kész / Elszámoltam /
 // Hiba) és a Box-lapok megállói.
+import { routeLiveOn } from './routeValidity'
 import { downloadStyledXlsx, type XCell, type XSheet, type XStyle } from './styledXlsx'
 
-export interface QRoute { id: string; code: string; active: boolean; is_relief: boolean }
+export interface QRoute { id: string; code: string; active: boolean; is_relief: boolean; valid_from?: string | null; valid_to?: string | null }
 export interface QShift { work_date: string; round: number | null; route_id: string | null; driver_id: string | null; loader_id: string | null }
 export interface QEvent { user_id: string; kind: string; at: string; note: string | null }
 export interface QSheet {
@@ -113,7 +114,7 @@ export function buildQualityReport(day: string, routes: QRoute[], shifts: QShift
     const meta = BLOCKS[kind]
     const mine = shifts.filter((s) => s.work_date === date && (s.round === 2 ? 2 : 1) === meta.round && (s.driver_id || s.loader_id))
     const used = new Set(mine.map((s) => s.route_id).filter((x): x is string => !!x))
-    const listed = routes.filter((r) => used.has(r.id) || (r.active && !r.is_relief)).sort((a, b) => a.code.localeCompare(b.code, 'hu'))
+    const listed = routes.filter((r) => used.has(r.id) || (routeLiveOn(r, date) && !r.is_relief)).sort((a, b) => a.code.localeCompare(b.code, 'hu'))
     const known = new Set(listed.map((r) => r.id))
     const key = slotKey(date, meta.round)
 

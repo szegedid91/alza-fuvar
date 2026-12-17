@@ -8,6 +8,8 @@ import { planRelief, estimateRoute, nextReliefCode, type ReliefRoute, type Relie
 import { toast } from '../lib/toast'
 import { depotOf } from '../lib/depot'
 import ConfirmButton from './ConfirmButton'
+import { routeLiveOn } from '../lib/routeValidity'
+import { workDayISO } from '../lib/workDay'
 import Icon from './Icon'
 import { errMsg } from '../lib/errors'
 
@@ -20,9 +22,9 @@ export default function ReliefCard() {
   const qc = useQueryClient()
   // A raktár (az admin állítja): innen indul és ide tér vissza minden járat a becslésben
   const depot = depotOf(currentWorkspace)
-  // kivezetett járat boxait nem osztjuk szét (a kódja viszont foglalt marad)
+  // a most nem élő (megszűnt, később induló) járat boxait nem osztjuk szét (a kódja viszont foglalt marad)
   const { data: allRoutes } = useRoutes()
-  const routes = useMemo(() => allRoutes?.filter((r) => r.active), [allRoutes])
+  const routes = useMemo(() => allRoutes?.filter((r) => routeLiveOn(r, workDayISO())), [allRoutes])
   const { data: stopsByRoute } = useRouteStops()
   const [plan, setPlan] = useState<ReliefPlan | null>(null)
   // Melyik járatokról vehet le boxot a mentesítő (alapból mind; a kikapcsolt járat érintetlen marad)

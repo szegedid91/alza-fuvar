@@ -873,3 +873,27 @@ input[type='date'].input {
 .mt-label { font-size: 12px; font-weight: 700; color: var(--text-dim); }
 /* öt pont az alsó menüben: keskeny telefonon is kiférjen */
 @media (max-width: 380px) { .bottom-nav { gap: 0; padding-left: 4px; padding-right: 4px; } .bottom-nav a { font-size: 10px; padding: 6px 2px; } }
+
+/* ---- Járat-változások: járat × feltöltés tábla, 15+ járatra is ---- */
+.rch-phase { display: grid; grid-template-columns: minmax(120px, 2fr) 3fr; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+.rch-scroll { overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-left: 54px; -webkit-overflow-scrolling: touch; }
+.rch-table { border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.rch-table th, .rch-table td { padding: 6px 10px; border-top: 1px solid var(--border); text-align: left; vertical-align: middle; min-width: 92px; scroll-snap-align: start; }
+.rch-table thead th { border-top: none; padding: 0 4px 4px; }
+.rch-table thead th button { width: 100%; min-height: 36px; padding: 0 6px; background: none; border: 1px solid transparent; border-radius: 8px; color: var(--text-dim); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.rch-table thead th.on button { border-color: var(--primary); color: var(--text); }
+.rch-table td.on { background: var(--primary-ghost); }
+.rch-table th:first-child { scroll-snap-align: none; position: sticky; left: 0; z-index: 1; min-width: 52px; padding-left: 0; background: var(--bg-elev); font-weight: 800; }
+.rch-table thead th:first-child { color: var(--text-dim); font-weight: 600; font-size: 12px; }
+.rch-table tr.past { color: var(--text-dim); }
+.rch-val { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.rch-val span { font-size: 11px; color: var(--text-dim); }
+.rch-bar { height: 4px; margin-top: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.rch-bar i { display: block; height: 100%; background: var(--primary); border-radius: 2px; }
+.rch-table tr.past .rch-bar i { background: var(--text-dim); }
+.rch-upload { display: block; width: 100%; padding: 10px; background: none; border: 1px solid var(--border); border-radius: 10px; color: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.rch-upload.on { border-color: var(--primary); background: var(--primary-ghost); }
+.rch-route { padding: 10px 0; border-top: 1px solid var(--border); }
+.rch-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; background: none; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rch-code { min-width: 34px; font-weight: 800; font-size: 16px; }
+.rch-stops { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 2px 12px; margin: 4px 0 0; padding-left: 24px; }

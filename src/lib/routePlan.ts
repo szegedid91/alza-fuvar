@@ -1,3 +1,4 @@
+import { routePhase, type Validity } from './routeValidity'
 // A csütörtöki járatterv (Alza xlsx: „Routes” + „RouteDetails” lapok) beolvasása.
 // Járatonként a boxok sorrendje, tervezett érkezés (ETA) / indulás (ETD) és a
 // határidő („Korekce času” – eddig kell végezni a boxban), koordinátával.
@@ -161,11 +162,11 @@ function isHeaderlessDetail(r: Row, c: DetailCols): boolean {
   return code ? BOX_CODE.test(code) : excelTime(r[c.eta]) != null && excelTime(r[c.etd]) != null
 }
 
-// A terv és a meglévő járatok viszonya: melyik AKTÍV járat maradt ki a fájlból (mentesítő nem számít) — ezeket
-// lehet kivezetni, ha a megbízó új járatokra váltott (pl. R, G, I, J helyett S, T, U, AB).
-export function routesMissingFromPlan<T extends { code: string; active: boolean; is_relief?: boolean | null }>(routes: T[], plan: { code: string }[]): T[] {
+// A terv és a meglévő járatok viszonya: melyik MOST ÉLŐ járat maradt ki a fájlból (mentesítő, később induló és
+// már lezárt járat nem számít) — ezek szűnnek meg, ha a megbízó új járatokra váltott (pl. R, G, I, J helyett S, T, U, AB).
+export function routesMissingFromPlan<T extends Validity & { code: string; is_relief?: boolean | null }>(routes: T[], plan: { code: string }[], today: string): T[] {
   const codes = new Set(plan.map((p) => p.code.toUpperCase()))
-  return routes.filter((r) => r.active && !r.is_relief && !codes.has(r.code.toUpperCase()))
+  return routes.filter((r) => routePhase(r, today) === 'live' && !r.valid_to && !r.is_relief && !codes.has(r.code.toUpperCase()))
 }
 
 // Két jármű azonos járatkóddal (pl. „Budapest G” és „Pest G”) → az import a másodikkal

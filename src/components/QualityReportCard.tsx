@@ -30,7 +30,7 @@ export default function QualityReportCard() {
     queryFn: async () => {
       const ws = currentWorkspaceId!
       const [routesRes, shiftsRes, handRes] = await Promise.all([
-        supabase.from('route_names').select('id, code, active, is_relief').eq('workspace_id', ws),
+        supabase.from('route_names').select('id, code, active, is_relief, valid_from, valid_to').eq('workspace_id', ws),
         supabase.from('shifts').select('work_date, round, route_id, driver_id, loader_id').eq('workspace_id', ws).gte('work_date', eve).lte('work_date', day),
         // menet közben átvett járatok: aki elkezdte, az is a járat embere (az ő indulása és az ő megállói is a járathoz tartoznak)
         supabase.from('route_handovers').select('work_date, round, route_id, from_user').eq('workspace_id', ws).gte('work_date', eve).lte('work_date', day),

@@ -6,6 +6,8 @@ import { useRoutes } from '../hooks/useRoutes'
 import { useRouteStops } from '../hooks/useRouteStops'
 import { parseRoutePlan, routesMissingFromPlan, type PlanRoute } from '../lib/routePlan'
 import { workDayISO } from '../lib/workDay'
+import { addDays } from '../lib/calendar'
+import { dotDate, routePhase } from '../lib/routeValidity'
 import { toast } from '../lib/toast'
 import Icon from './Icon'
 import { errMsg } from '../lib/errors'
@@ -13,8 +15,8 @@ import { Link } from 'react-router'
 import { useAuth } from '../context/AuthContext'
 
 type KnownBox = { id: string; code: string | null; lat: number | null; lng: number | null }
-// booked: a fájlból kimaradt járatokra a mostani munkanaptól még hány beosztás szól (járat-azonosító → darab)
-type Preview = { fileName: string; routes: PlanRoute[]; known: Map<string, KnownBox>; booked: Map<string, number> }
+// booked: a fájlból kimaradt járatokra a mostani munkanaptól szóló beosztások napja
+type Preview = { fileName: string; routes: PlanRoute[]; known: Map<string, KnownBox>; booked: string[] }
 
 // A csütörtöki járatterv (xlsx) betöltése: a járatok boxai és sorrendje a fájl
 // szerint frissülnek, megállónként tervezett érkezéssel és határidővel. Az ismeretlen
@@ -29,7 +31,9 @@ export default function RoutePlanImport() {
   const [preview, setPreview] = useState<Preview | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [retire, setRetire] = useState(false)
+  const [retire, setRetire] = useState(true)
+  // a járat-váltás első napja: ettől élnek az új járatok, az előző nap a régiek utolsó napja
+  const [startDay, setStartDay] = useState('')
 
   async function pick(file: File) {
     setErr(null); setBusy(true)
@@ -49,17 +53,19 @@ export default function RoutePlanImport() {
         const variants = rows.filter((b) => b.code.toUpperCase().startsWith(c))
         if (variants.length === 1) known.set(c, variants[0])
       }
-      // a fájlból kimaradt járatok: kivezethetők; ha még van rájuk beosztás, alapból maradnak
-      const { data: all, error: rErr } = await supabase.from('route_names').select('id, code, active, is_relief').eq('workspace_id', currentWorkspaceId!)
+      // a fájlból kimaradt járatok: a váltás napjával megszűnnek
+      const { data: all, error: rErr } = await supabase.from('route_names').select('id, code, active, is_relief, valid_from, valid_to').eq('workspace_id', currentWorkspaceId!)
       if (rErr) throw rErr
-      const missing = routesMissingFromPlan(all ?? [], parsed)
-      const booked = new Map<string, number>()
+      const missing = routesMissingFromPlan(all ?? [], parsed, workDayISO())
+      let booked: string[] = []
       if (missing.length > 0) {
-        const { data: sh, error: sErr } = await supabase.from('shifts').select('route_id').in('route_id', missing.map((r) => r.id)).gte('work_date', workDayISO())
+        const { data: sh, error: sErr } = await supabase.from('shifts').select('work_date').in('route_id', missing.map((r) => r.id)).gte('work_date', workDayISO())
         if (sErr) throw sErr
-        for (const s of sh ?? []) if (s.route_id) booked.set(s.route_id, (booked.get(s.route_id) ?? 0) + 1)
+        booked = (sh ?? []).map((s) => s.work_date)
       }
-      setRetire(missing.length > 0 && booked.size === 0)
+      setRetire(true)
+      const named = file.name.match(/(\d{2})-(\d{2})-(\d{2})/) // „Utod 26-12-04.xlsx”
+      setStartDay(named ? `20${named[1]}-${named[2]}-${named[3]}` : '')
       setPreview({ fileName: file.name, routes: parsed, known, booked })
     } catch (e) { setErr(errMsg(e, 'A fájl nem olvasható')) }
     finally { setBusy(false); if (fileRef.current) fileRef.current.value = '' }
@@ -74,6 +80,12 @@ export default function RoutePlanImport() {
       const { data: existing, error: exErr } = await supabase.from('route_names').select('*').eq('workspace_id', ws)
       if (exErr) throw exErr
       const current = [...(existing ?? [])]
+      const today = workDayISO()
+      const out = retire ? routesMissingFromPlan(current, preview.routes, today) : []
+      const isSwitch = out.length > 0 || preview.routes.some((p) => { const r = current.find((x) => x.code.toUpperCase() === p.code); return !r || ['ended', 'off'].includes(routePhase(r, today)) })
+      if (isSwitch && !startDay) throw new Error('Add meg, melyik naptól élnek az új járatok.')
+      const tooLate = out.filter((r) => r.valid_from && r.valid_from >= startDay)
+      if (tooLate.length > 0) throw new Error(`${tooLate.map((r) => r.code).join(', ')} járat csak ${dotDate(tooLate[0].valid_from!)} óta él: a váltás napja legyen későbbi.`)
       let nextOrder = current.reduce((m, r) => Math.max(m, r.sort_order ?? 0), 0) + 1
       // A mentesítő járatok a rendes járatokból ÁTVETT boxokat viszik: ha a heti tervet rájuk töltenénk, ugyanaz a box
       // két járaton szerepelne (két futár menne ugyanoda). Előbb fel kell oszlatni őket.
@@ -85,7 +97,7 @@ export default function RoutePlanImport() {
         // 1) járat (kód szerint), ha nincs, létrejön
         let route = current.find((r) => r.code.toUpperCase() === pr.code)
         if (!route) {
-          const { data, error } = await supabase.from('route_names').insert({ workspace_id: ws, code: pr.code, sort_order: nextOrder++ }).select('*').single()
+          const { data, error } = await supabase.from('route_names').insert({ workspace_id: ws, code: pr.code, sort_order: nextOrder++, valid_from: startDay }).select('*').single()
           if (error) throw error
           route = data
           current.push(data)
@@ -113,12 +125,11 @@ export default function RoutePlanImport() {
       //    a többi sem változik (nem marad fél terv, és egy áthelyezett box nem szerepel két járaton)
       const { error: rpcErr } = await supabase.rpc('replace_route_plan' as never, { p_routes: plan, p_source: preview.fileName } as never)
       if (rpcErr) throw rpcErr
-      // 4) a tervben szereplő, korábban kivezetett járat újra él; a kimaradtak — ha a vezető kérte — kikerülnek a
-      //    választhatók közül. A járat és a beosztásai megmaradnak (riport, járatszám, előzmény).
-      const back = current.filter((r) => !r.active && preview.routes.some((p) => p.code === r.code.toUpperCase())).map((r) => r.id)
-      if (back.length > 0) { const { error } = await supabase.from('route_names').update({ active: true }).in('id', back); if (error) throw error }
-      const out = retire ? routesMissingFromPlan(current, preview.routes).map((r) => r.id) : []
-      if (out.length > 0) { const { error } = await supabase.from('route_names').update({ active: false }).in('id', out); if (error) throw error }
+      // 4) a tervben szereplő, korábban megszűnt / kivezetett járat a váltás napjától újra él; a kimaradtak utolsó napja
+      //    a váltás előtti nap. A járat és a beosztásai megmaradnak (riport, járatszám, előzmény).
+      const back = current.filter((r) => ['ended', 'off'].includes(routePhase(r, today)) && preview.routes.some((p) => p.code === r.code.toUpperCase())).map((r) => r.id)
+      if (back.length > 0) { const { error } = await supabase.from('route_names').update({ active: true, valid_from: startDay, valid_to: null }).in('id', back); if (error) throw error }
+      if (out.length > 0) { const { error } = await supabase.from('route_names').update({ valid_to: addDays(startDay, -1) }).in('id', out.map((r) => r.id)); if (error) throw error }
     },
     onSuccess: () => {
       toast.success('Járatterv betöltve — a járatok a fájl szerint frissültek (ugyanannak a fájlnak az újratöltése a meglévő verziót frissíti).')
@@ -129,8 +140,12 @@ export default function RoutePlanImport() {
     onError: (e) => setErr('Nem sikerült betölteni: ' + (errMsg(e, 'ismeretlen hiba'))),
   })
 
-  const missing = preview ? routesMissingFromPlan(routes ?? [], preview.routes) : []
-  const bookedTotal = missing.reduce((n, r) => n + (preview?.booked.get(r.id) ?? 0), 0)
+  const missing = preview ? routesMissingFromPlan(routes ?? [], preview.routes, workDayISO()) : []
+  const isNewRoute = (code: string) => { const r = (routes ?? []).find((x) => x.code.toUpperCase() === code); return !r || ['ended', 'off'].includes(routePhase(r, workDayISO())) }
+  const newCodes = (preview?.routes ?? []).filter((r) => isNewRoute(r.code)).map((r) => r.code)
+  const isSwitch = newCodes.length > 0 || missing.length > 0
+  const needsDay = newCodes.length > 0 || (retire && missing.length > 0)
+  const bookedAfter = startDay ? (preview?.booked ?? []).filter((d) => d >= startDay).length : 0
   // új járatnál: a boxai most melyik járaton vannak (pl. „G: 15, I: 3, új cím: 1”)
   const originOf = (pr: PlanRoute): string => {
     const n = new Map<string, number>()
@@ -160,11 +175,11 @@ export default function RoutePlanImport() {
             const cur = existing ? (stopsByRoute?.[existing.id] ?? []) : []
             const curCodes = cur.map((s) => s.box.code?.toUpperCase() ?? '')
             // a jegyzékbeli kód (utótagos változat is) — így az összevetés a tényleges boxra megy
-            const newCodes = pr.stops.map((s) => preview.known.get(s.code)?.code?.toUpperCase() ?? s.code)
-            const added = newCodes.filter((c) => !curCodes.includes(c))
-            const removed = curCodes.filter((c) => c && !newCodes.includes(c))
+            const planCodes = pr.stops.map((s) => preview.known.get(s.code)?.code?.toUpperCase() ?? s.code)
+            const added = planCodes.filter((c) => !curCodes.includes(c))
+            const removed = curCodes.filter((c) => c && !planCodes.includes(c))
             const unknown = pr.stops.filter((s) => !preview.known.has(s.code)).map((s) => s.code)
-            const same = existing && added.length === 0 && removed.length === 0 && curCodes.join() === newCodes.join()
+            const same = existing && added.length === 0 && removed.length === 0 && curCodes.join() === planCodes.join()
             return (
               <div key={pr.vehicle} className="stack" style={{ gap: 2, borderTop: '1px solid var(--border)', paddingTop: 6 }}>
                 <div className="between">
@@ -185,25 +200,31 @@ export default function RoutePlanImport() {
               </div>
             )
           })}
-          {missing.length > 0 && (
-            <div className="stack" style={{ gap: 4, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
-              <label className="row small" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
-                <input type="checkbox" checked={retire} onChange={(e) => setRetire(e.target.checked)} style={{ marginTop: 2 }} />
-                <span><strong>Régi járatok kivezetése: {missing.map((r) => r.code).join(', ')}</strong><br />
-                  <span className="tiny muted">Nincsenek a fájlban. Kivezetve nem választhatók a beosztásban, az eddigi körök és riportok megmaradnak. A Járatok kártyán bármikor visszakapcsolhatók.</span></span>
-              </label>
-              {bookedTotal > 0 && <div className="alert warn">A mai naptól még {bookedTotal} beosztás szól ezekre a járatokra. Azok megmaradnak, de előbb érdemes átírni őket.</div>}
-              {!retire && <div className="tiny muted">Ha maradnak, ugyanaz a box a régi és az új járaton is szerepelhet, és a beosztás a régi járatokra is embert vár.</div>}
+          {isSwitch && (
+            <div className="stack" style={{ gap: 8, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+              <div className="field">
+                <label>Váltás napja{newCodes.length > 0 ? ` — ettől élnek az új járatok (${newCodes.join(', ')})` : ''}</label>
+                <input className="input" type="date" style={{ maxWidth: 200 }} value={startDay} onChange={(e) => setStartDay(e.target.value)} />
+                <div className="tiny muted" style={{ marginTop: 4 }}>A beosztás napja számít: az előző este induló éjszakai kör is ehhez a naphoz tartozik.</div>
+              </div>
+              {missing.length > 0 && (
+                <label className="row small" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={retire} onChange={(e) => setRetire(e.target.checked)} style={{ marginTop: 2 }} />
+                  <span><strong>Megszűnnek: {missing.map((r) => r.code).join(', ')}</strong>{startDay ? ` — utolsó nap: ${dotDate(addDays(startDay, -1))}` : ''}<br />
+                    <span className="tiny muted">Nincsenek a fájlban. Az utolsó napjukig ugyanúgy beoszthatók, az eddigi körök és riportok megmaradnak.</span></span>
+                </label>
+              )}
+              {retire && bookedAfter > 0 && <div className="alert warn">A váltás napjától még {bookedAfter} beosztás szól a megszűnő járatokra. Ezeket írd át az új járatokra.</div>}
             </div>
           )}
           <div className="row" style={{ gap: 6 }}>
             <button type="button" className="btn ghost sm" style={{ flex: 1 }} onClick={() => setPreview(null)}>Mégse</button>
-            <button type="button" className="btn sm" style={{ flex: 2 }} disabled={apply.isPending} onClick={() => apply.mutate()}><Icon name="check" size={14} />{apply.isPending ? 'Betöltés…' : 'Járatok frissítése a terv szerint'}</button>
+            <button type="button" className="btn sm" style={{ flex: 2 }} disabled={apply.isPending || (needsDay && !startDay)} onClick={() => apply.mutate()}><Icon name="check" size={14} />{apply.isPending ? 'Betöltés…' : needsDay && !startDay ? 'Előbb add meg a váltás napját' : 'Járatok frissítése a terv szerint'}</button>
           </div>
         </div>
       )}
       {err && <div className="alert error">{err}</div>}
-      {profile?.role === 'admin' && <Link to="/jarat-valtozasok" className="tiny row" style={{ gap: 4, textDecoration: 'none' }}><Icon name="bar-chart" size={14} />Járat-változások feltöltésről feltöltésre (diagramok)</Link>}
+      {profile?.role === 'admin' && <Link to="/jarat-valtozasok" className="tiny row" style={{ gap: 4, textDecoration: 'none' }}><Icon name="bar-chart" size={14} />Járat-változások: melyik járat mikor él, és mi változott</Link>}
     </div>
   )
 }
