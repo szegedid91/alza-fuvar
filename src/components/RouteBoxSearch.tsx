@@ -12,7 +12,7 @@ export default function RouteBoxSearch() {
   const { data: routes } = useRoutes()
   const { data: stopsByRoute } = useRouteStops()
   const [q, setQ] = useState('')
-  const hits = useMemo(() => (q.trim().length >= 2 ? findBoxInRoutes(boxes ?? [], routes ?? [], stopsByRoute ?? {}, q) : []), [boxes, routes, stopsByRoute, q])
+  const hits = useMemo(() => (q.trim().length >= 2 ? findBoxInRoutes(boxes ?? [], (routes ?? []).filter((r) => r.active), stopsByRoute ?? {}, q) : []), [boxes, routes, stopsByRoute, q])
   return (
     <div className="card stack" style={{ gap: 8, padding: 12 }}>
       <div className="card-title" style={{ margin: 0 }}><Icon name="search" />Box keresése a járatokban</div>

@@ -39,10 +39,24 @@ function RoutesCard() {
     onSuccess: () => { setCode(''); invalidate() }, onError: fail,
   })
   const remove = useMutation({
-    mutationFn: async (id: string) => { const { error } = await supabase.from('route_names').delete().eq('id', id); if (error) throw error },
+    // Amelyik járatot már vitték (van rá beosztás), azt NEM töröljük: a törlés a régi körökről is levenné a járatot,
+    // és vele menne a haladás-napló is. Az ilyen kivezetett lesz; törlés csak a soha nem használt (pl. elgépelt) járatnál.
+    mutationFn: async (id: string) => {
+      const { count, error: cErr } = await supabase.from('shifts').select('id', { count: 'exact', head: true }).eq('route_id', id)
+      if (cErr) throw cErr
+      const { error } = count === 0
+        ? await supabase.from('route_names').delete().eq('id', id)
+        : await supabase.from('route_names').update({ active: false }).eq('id', id)
+      if (error) throw error
+    },
     onSuccess: invalidate, onError: fail,
   })
-  const list = routes ?? []
+  const restore = useMutation({
+    mutationFn: async (id: string) => { const { error } = await supabase.from('route_names').update({ active: true }).eq('id', id); if (error) throw error },
+    onSuccess: invalidate, onError: fail,
+  })
+  const list = (routes ?? []).filter((r) => r.active)
+  const retired = (routes ?? []).filter((r) => !r.active)
   const editingRoute = list.find((r) => r.id === editing) ?? null
   return (
     <div className="card stack" style={{ gap: 8, padding: 12 }}>
@@ -59,13 +73,26 @@ function RoutesCard() {
                 <button type="button" onClick={() => setEditing((e) => (e === r.id ? null : r.id))} style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', fontWeight: 700 }}>
                   {r.code}{r.is_relief ? <span className="tiny muted"> (mentesítő)</span> : null} <span className="tiny muted">· {stopsByRoute?.[r.id]?.length ?? 0} box</span>
                 </button>
-                <ConfirmButton className="btn ghost sm auto" confirmLabel="Törlés?" disabled={remove.isPending} onConfirm={() => remove.mutate(r.id)} style={{ minHeight: 24, padding: '0 4px' }}>
+                <ConfirmButton className="btn ghost sm auto" confirmLabel="Levétel?" disabled={remove.isPending} onConfirm={() => remove.mutate(r.id)} style={{ minHeight: 24, padding: '0 4px' }}>
                   <Icon name="x" size={12} />
                 </ConfirmButton>
               </span>
             ))}
             {list.length === 0 && <span className="tiny muted">Még nincs járat megadva.</span>}
           </div>
+          {retired.length > 0 && (
+            <div className="stack" style={{ gap: 4 }}>
+              <div className="tiny muted">Kivezetett járatok: a beosztásban nem választhatók, az eddigi köreik és riportjaik megvannak.</div>
+              <div className="chips">
+                {retired.map((r) => (
+                  <span key={r.id} className="chip" style={{ gap: 6, paddingRight: 6 }}>
+                    <span className="muted" style={{ fontWeight: 700 }}>{r.code}</span>
+                    <ConfirmButton className="btn ghost sm auto" confirmLabel="Biztos?" disabled={restore.isPending} onConfirm={() => restore.mutate(r.id)} style={{ minHeight: 24, padding: '0 6px' }}>Vissza</ConfirmButton>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 6 }}>
             <input className="input" style={{ minHeight: 38, padding: '6px 10px', fontSize: 14, maxWidth: 160 }} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Új járat neve"
               onKeyDown={(e) => { if (e.key === 'Enter' && code.trim()) add.mutate() }} />

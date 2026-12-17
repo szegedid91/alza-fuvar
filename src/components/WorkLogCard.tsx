@@ -268,7 +268,7 @@ export default function WorkLogCard({ ym }: { ym: string }) {
                               onClick={() => setSelDay(c.day === selDay ? '' : c.day)}>
                               <span className="wl-cell-num">{Number(c.day.slice(8))}</span>
                               {c.items.map((r) => (
-                                <i key={`${r.area}|${r.carId}|${r.role}`} className={`wl-pill wl-p-${r.area}${r.day > today ? ' wl-p-future' : ''}${r.role === 'trainee' ? ' wl-p-trainee' : ''}`}>
+                                <i key={`${r.area}|${r.carId}|${r.role}`} className={`wl-pill wl-p-${r.area}${r.day > today ? ' wl-p-future' : ''}${r.role === 'trainee' ? ' wl-p-trainee' : ''}${routeOf(r.routeId).length > 1 ? ' wl-p-wide' : ''}`}>
                                   {r.area === 'xl' ? 'XL' : (
                                     <>
                                       {/* a felirat hossza a naptár szélességéhez igazodik (index.css, wlcal) */}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deadlineMin, lateMinutes, timeToMin, assertUniqueRouteCodes, planTime, planRound } from './routePlan'
+import { deadlineMin, lateMinutes, timeToMin, assertUniqueRouteCodes, planTime, planRound, planFromSheets, routesMissingFromPlan } from './routePlan'
 
 describe('lateMinutes — késés a határidőhöz képest (LOG-02)', () => {
   it('nappal: most − határidő', () => {
@@ -54,5 +54,45 @@ describe('planRound / planTime — a terv idői arra a körre szólnak, amelyikn
   it('a 2. kör késése a terv határidejéhez képest', () => {
     expect(lateMinutes(planTime('11:00', 2, '05:30'), 1, timeToMin('11:20')!)).toBe(20)
     expect(lateMinutes(planTime('11:00', 1, '05:30'), 1, timeToMin('11:20')!)).toBeNull()
+  })
+})
+
+describe('planFromSheets — a megbízó járatterv-fájljának két elrendezése', () => {
+  const sumHead = ['Identifikátor vozidla', 'Dopravce', 'Náklad Poptávka1', 'Startovní místo', 'Náklad Poptávka2', 'Začátek', 'Konec', 'Celková vzdálenost', 'Čas práce', 'DR/LH', 'Poznámka']
+  const T = (h: number, m: number) => (h * 60 + m) / 1440
+  const rows = [
+    ['Budapest AB', null, T(5, 30), T(5, 30), null, null, 'Budapest AB - 1', 'Depo HULC1', 0, 19.03, 47.38],
+    ['Budapest AB', 1, T(5, 50), T(5, 55), T(10, 0), 'AB9577', 'AlzaBox Barázda', 'Barázda utca 42', 12.3, 19.04, 47.46],
+    ['Budapest AB', 2, T(5, 58), T(6, 3), T(10, 0), 'AB180', 'AlzaBox Bikás park', 'Bikás park', 0.63, 19.03, 47.46],
+    ['Budapest AB', null, T(9, 0), T(9, 0), null, null, 'Budapest AB konec', null, 10.99, 19.03, 47.38],
+  ]
+  const summary = (n: number) => [sumHead, ['Budapest AB', 'Utod', n, 'Depo HULC1', 509, T(5, 30), T(9, 0), 41.87, T(3, 31), 'DR', null]]
+  const expected = {
+    vehicle: 'Budapest AB', code: 'AB', start: '05:30', end: '09:00', distanceKm: 41.87, backKm: 10.99,
+    stops: [
+      { order: 1, code: 'AB9577', name: 'AlzaBox Barázda', address: 'Barázda utca 42', lat: 47.46, lng: 19.04, eta: '05:50', etd: '05:55', deadline: '10:00', distKm: 12.3 },
+      { order: 2, code: 'AB180', name: 'AlzaBox Bikás park', address: 'Bikás park', lat: 47.46, lng: 19.03, eta: '05:58', etd: '06:03', deadline: '10:00', distKm: 0.63 },
+    ],
+  }
+  it('külön lapok, fejléccel', () => {
+    const head = ['Vehicle', 'Pořadí', 'ETA', 'ETD', 'Korekce času', 'Identifikátor Zakázky', 'Zastávka', 'Adresa', 'Vzdálenost z předchozí', 'X', 'Y']
+    expect(planFromSheets([summary(2), [head, ...rows]])).toEqual([expected])
+  })
+  it('egy lap: üres első sor, összefoglaló, alatta a részletek fejléc nélkül', () => {
+    const blank = Array(11).fill(null)
+    expect(planFromSheets([[blank, ...summary(2), blank, blank, ...rows]])).toEqual([expected])
+  })
+  it('fejléc nélkül eltérő box-szám vagy más oszlop-sorrend → hiba, nem csendes félreolvasás', () => {
+    expect(() => planFromSheets([[...summary(3), ...rows]])).toThrow(/3 box.*2 van/)
+    const swapped = rows.map((r) => [...r.slice(0, 9), r[10], r[9]])
+    expect(() => planFromSheets([[...summary(2), ...swapped]])).toThrow(/sorrendben/)
+    expect(() => planFromSheets([[['valami', 'más']]])).toThrow(/Nem találom/)
+  })
+})
+
+describe('routesMissingFromPlan — a tervből kimaradt járatok', () => {
+  it('csak az aktív, nem mentesítő járat számít kimaradtnak', () => {
+    const r = (code: string, active = true, is_relief = false) => ({ code, active, is_relief })
+    expect(routesMissingFromPlan([r('R'), r('G'), r('s'), r('I', false), r('M1', true, true)], [{ code: 'S' }, { code: 'AB' }]).map((x) => x.code)).toEqual(['R', 'G'])
   })
 })

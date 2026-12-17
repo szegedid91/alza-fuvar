@@ -672,9 +672,14 @@ input[type='date'].input {
 .wl-pill b { font-weight: 900; font-size: 11px; }
 .wl-p-xl { font-weight: 800; }
 .wl-pl-long, .wl-pl-full { display: none; }
+/* kétbetűs járat (AB) keskeny naptárban: a járat a kör alá kerül, hogy ne vágódjon le */
+.wl-p-wide { white-space: normal; line-height: 13px; padding: 1px 0; }
+.wl-p-wide b { display: block; }
 /* a jelölő felirata a NAPTÁR szélességétől függ: keskenyen „Regg. I”, közepesen „Reggeli · I”, szélesen „Reggeli kör · I járat” */
 .wl-cal { container: wlcal / inline-size; }
 @container wlcal (min-width: 560px) {
+  .wl-p-wide { white-space: nowrap; line-height: 19px; padding: 0; }
+  .wl-p-wide b { display: inline; }
   .wl-pl-short { display: none; }
   .wl-pl-long { display: inline; }
 }

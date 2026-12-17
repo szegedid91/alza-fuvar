@@ -20,7 +20,9 @@ export default function ReliefCard() {
   const qc = useQueryClient()
   // A raktár (az admin állítja): innen indul és ide tér vissza minden járat a becslésben
   const depot = depotOf(currentWorkspace)
-  const { data: routes } = useRoutes()
+  // kivezetett járat boxait nem osztjuk szét (a kódja viszont foglalt marad)
+  const { data: allRoutes } = useRoutes()
+  const routes = useMemo(() => allRoutes?.filter((r) => r.active), [allRoutes])
   const { data: stopsByRoute } = useRouteStops()
   const [plan, setPlan] = useState<ReliefPlan | null>(null)
   // Melyik járatokról vehet le boxot a mentesítő (alapból mind; a kikapcsolt járat érintetlen marad)
@@ -40,7 +42,7 @@ export default function ReliefCard() {
   const create = useMutation({
     mutationFn: async () => {
       if (!plan) return
-      const code = nextReliefCode((routes ?? []).map((r) => r.code))
+      const code = nextReliefCode((allRoutes ?? []).map((r) => r.code))
       // egy tranzakcióban a szerveren: új járat + megállók át + eredetiek törlése + újrasorszámozás
       const { data: newId, error } = await supabase.rpc('create_relief_route', {
         p_code: code, p_stops: plan.relief.map((s) => ({ stop_id: s.id, from_route_id: s.fromRouteId })),
@@ -132,7 +134,7 @@ export default function ReliefCard() {
       {plan && (
         <div className="stack" style={{ gap: 8, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
           <div className="between">
-            <span className="small" style={{ fontWeight: 700 }}>Új járat: {nextReliefCode((routes ?? []).map((r) => r.code))} · {plan.relief.length} box</span>
+            <span className="small" style={{ fontWeight: 700 }}>Új járat: {nextReliefCode((allRoutes ?? []).map((r) => r.code))} · {plan.relief.length} box</span>
           </div>
           <div className="tiny muted">A <Icon name="grip" size={12} /> fogantyúval húzva a sorrend módosítható, a × leveszi a boxot a javaslatból (marad az eredeti járatán).</div>
           {plan.relief.map((s, i) => (

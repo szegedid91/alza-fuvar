@@ -47,58 +47,81 @@ function findCol(header: unknown[], ...patterns: RegExp[]): number {
   return -1
 }
 
+type Row = unknown[]
+type DetailCols = { veh: number; ord: number; eta: number; etd: number; dl: number; code: number; name: number; addr: number; dist: number; lng: number; lat: number }
+const BOX_CODE = /^AB\d{2,6}[A-Z]?$/i
+const HEADER_SCAN = 10 // a fejléc nem mindig az első sor
+
+const isDetailHeader = (r: Row) => findCol(r, /^vehicle$/i) >= 0 && findCol(r, /^eta$/i) >= 0
+const isSummaryHeader = (r: Row) => findCol(r, /vozidla|vehicle id|járat/i) >= 0 && findCol(r, /za[čc][aá]tek|start|kezd/i) >= 0
+
 export async function parseRoutePlan(file: File): Promise<PlanRoute[]> {
   const XLSX = await import('xlsx')
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' })
-  // a részletező lap: ahol van „Vehicle” és „ETA” fejléc
-  let details: unknown[][] | null = null
-  let routesSheet: unknown[][] | null = null
-  for (const name of wb.SheetNames) {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: true, defval: null })
-    const head = (rows[0] ?? []) as unknown[]
-    if (!details && findCol(head, /^vehicle$/i) >= 0 && findCol(head, /^eta$/i) >= 0) details = rows
-    else if (!routesSheet && findCol(head, /vozidla|vehicle id|járat/i) >= 0 && findCol(head, /za[čc][aá]tek|start|kezd/i) >= 0) routesSheet = rows
+  return planFromSheets(wb.SheetNames.map((n) => XLSX.utils.sheet_to_json<Row>(wb.Sheets[n], { header: 1, raw: true, defval: null })))
+}
+
+// Két elrendezést ismer:
+//  1) „Routes” + „RouteDetails” külön lapon, fejlécekkel (a heti fájl);
+//  2) EGY lap: felül az összefoglaló fejléccel, alatta a részletek FEJLÉC NÉLKÜL, ugyanabban az oszlop-sorrendben.
+export function planFromSheets(sheets: Row[][]): PlanRoute[] {
+  let details: { rows: Row[]; cols: DetailCols } | null = null
+  let summary: { head: Row; rows: Row[] } | null = null
+  for (const rows of sheets) {
+    const head = rows.slice(0, HEADER_SCAN)
+    const d = head.findIndex(isDetailHeader)
+    if (!details && d >= 0) { details = { rows: rows.slice(d + 1), cols: headerCols(rows[d]) }; continue }
+    const m = head.findIndex(isSummaryHeader)
+    if (!summary && m >= 0) summary = { head: rows[m], rows: rows.slice(m + 1) }
   }
-  if (!details) throw new Error('Nem találom a „RouteDetails” lapot (Vehicle, ETA, ETD, Identifikátor Zakázky oszlopokkal).')
-  const h = details[0] as unknown[]
-  const cVeh = findCol(h, /^vehicle$/i), cOrd = findCol(h, /po[řr]ad[ií]|order|sorrend/i), cEta = findCol(h, /^eta$/i), cEtd = findCol(h, /^etd$/i)
-  const cDl = findCol(h, /korekce|deadline|hat[aá]rid/i), cCode = findCol(h, /identifik|zak[aá]zk|box|k[oó]d/i), cName = findCol(h, /zast[aá]vka|stop|meg[aá]ll/i)
-  const cAddr = findCol(h, /adres|address|c[ií]m/i), cLng = findCol(h, /^x\b|d[eé]lka|lng|lon/i), cLat = findCol(h, /^y\b|[šs][ií][řr]ka|lat/i)
-  const cDist = findCol(h, /vzd[aá]lenost z|dist.*prev|el[őo]z[őo]t[őo]l/i)
-  if (cVeh < 0 || cCode < 0) throw new Error('Hiányzik a Vehicle vagy az Identifikátor Zakázky oszlop.')
+  const headerless = !details
+  if (!details) {
+    for (const rows of sheets) {
+      const cols = headerlessCols(rows)
+      if (cols) { details = { rows: rows.filter((r) => isHeaderlessDetail(r, cols)), cols }; break }
+    }
+  }
+  if (!details) throw new Error('Nem találom a járatok részletes sorait (jármű, érkezés, indulás, box-kód).')
+  const c = details.cols
+  if (c.veh < 0 || c.code < 0) throw new Error('Hiányzik a Vehicle vagy az Identifikátor Zakázky oszlop.')
+  const at = (row: Row, i: number) => (i >= 0 ? row[i] : null)
 
   const byVehicle = new Map<string, PlanRoute>()
-  for (const row of details.slice(1)) {
-    const vehicle = str(row[cVeh]); if (!vehicle) continue
+  for (const row of details.rows) {
+    const vehicle = str(row[c.veh]); if (!vehicle) continue
     let r = byVehicle.get(vehicle)
     if (!r) { r = { vehicle, code: routeCodeOf(vehicle), start: null, end: null, distanceKm: null, backKm: null, stops: [] }; byVehicle.set(vehicle, r) }
-    const code = str(row[cCode])
+    const code = str(row[c.code])
     if (!code) {
       // kezdő / záró sor (depó): az ETA az indulás, illetve a visszaérkezés
-      const t = excelTime(row[cEta])
-      if (r.stops.length === 0 && !r.start) r.start = t; else { r.end = t; r.backKm = num(cDist >= 0 ? row[cDist] : null) }
+      const t = excelTime(at(row, c.eta))
+      if (r.stops.length === 0 && !r.start) r.start = t; else { r.end = t; r.backKm = num(at(row, c.dist)) }
       continue
     }
-    const order = num(cOrd >= 0 ? row[cOrd] : null) ?? r.stops.length + 1
     r.stops.push({
-      order, code: code.toUpperCase().replace(/\s+/g, ''),
-      name: (str(cName >= 0 ? row[cName] : null) ?? code).replace(/^\*\s*/, ''),
-      address: str(cAddr >= 0 ? row[cAddr] : null),
-      lat: num(cLat >= 0 ? row[cLat] : null), lng: num(cLng >= 0 ? row[cLng] : null),
-      eta: excelTime(cEta >= 0 ? row[cEta] : null), etd: excelTime(cEtd >= 0 ? row[cEtd] : null), deadline: excelTime(cDl >= 0 ? row[cDl] : null),
-      distKm: num(cDist >= 0 ? row[cDist] : null),
+      order: num(at(row, c.ord)) ?? r.stops.length + 1, code: code.toUpperCase().replace(/\s+/g, ''),
+      name: (str(at(row, c.name)) ?? code).replace(/^\*\s*/, ''),
+      address: str(at(row, c.addr)),
+      lat: num(at(row, c.lat)), lng: num(at(row, c.lng)),
+      eta: excelTime(at(row, c.eta)), etd: excelTime(at(row, c.etd)), deadline: excelTime(at(row, c.dl)),
+      distKm: num(at(row, c.dist)),
     })
   }
-  // összefoglaló lap: tervezett kezdés / vége / km, ha van
-  if (routesSheet) {
-    const rh = routesSheet[0] as unknown[]
+  // összefoglaló: tervezett kezdés / vége / km, ha van
+  if (summary) {
+    const rh = summary.head
     const cV = findCol(rh, /vozidla|vehicle|járat/i), cS = findCol(rh, /za[čc][aá]tek|start|kezd/i), cE = findCol(rh, /konec|end|v[eé]g/i), cKm = findCol(rh, /vzd[aá]lenost|distance|km/i)
-    for (const row of routesSheet.slice(1)) {
-      const v = str(row[cV]); if (!v) continue
-      const r = byVehicle.get(v); if (!r) continue
-      r.start = excelTime(cS >= 0 ? row[cS] : null) ?? r.start
-      r.end = excelTime(cE >= 0 ? row[cE] : null) ?? r.end
-      r.distanceKm = num(cKm >= 0 ? row[cKm] : null)
+    const cN = findCol(rh, /popt[aá]vka\s*1/i)
+    for (const row of summary.rows) {
+      const v = str(row[cV]); if (!v) { if (headerless) break; continue }
+      const r = byVehicle.get(v)
+      // fejléc nélküli résznél az oszlopokat mi következtetjük ki: az összefoglaló box-számával ellenőrizzük
+      const n = headerless ? num(at(row, cN)) : null
+      if (n != null && n !== (r?.stops.length ?? 0)) throw new Error(`${v}: az összefoglaló szerint ${n} box, a részletes sorokban ${r?.stops.length ?? 0} van — a fájl hiányos, vagy más az elrendezése.`)
+      if (!r) continue
+      r.start = excelTime(at(row, cS)) ?? r.start
+      r.end = excelTime(at(row, cE)) ?? r.end
+      r.distanceKm = num(at(row, cKm))
     }
   }
   const routes = [...byVehicle.values()].filter((r) => r.stops.length > 0)
@@ -106,6 +129,43 @@ export async function parseRoutePlan(file: File): Promise<PlanRoute[]> {
   if (routes.length === 0) throw new Error('A fájlban nincs egyetlen járat sem boxokkal.')
   assertUniqueRouteCodes(routes)
   return routes
+}
+
+function headerCols(h: Row): DetailCols {
+  return {
+    veh: findCol(h, /^vehicle$/i), ord: findCol(h, /po[řr]ad[ií]|order|sorrend/i), eta: findCol(h, /^eta$/i), etd: findCol(h, /^etd$/i),
+    dl: findCol(h, /korekce|deadline|hat[aá]rid/i), code: findCol(h, /identifik|zak[aá]zk|box|k[oó]d/i), name: findCol(h, /zast[aá]vka|stop|meg[aá]ll/i),
+    addr: findCol(h, /adres|address|c[ií]m/i), lng: findCol(h, /^x\b|d[eé]lka|lng|lon/i), lat: findCol(h, /^y\b|[šs][ií][řr]ka|lat/i),
+    dist: findCol(h, /vzd[aá]lenost z|dist.*prev|el[őo]z[őo]t[őo]l/i),
+  }
+}
+
+// Fejléc nélküli részletek: a box-kód oszlopa adja a helyet, a többi oszlop a heti fájl sorrendjében áll körülötte
+// (jármű, sorszám, ETA, ETD, határidő, KÓD, név, cím, km az előzőtől, X = hosszúság, Y = szélesség)
+function headerlessCols(rows: Row[]): DetailCols | null {
+  for (const r of rows) {
+    const code = r.findIndex((v) => typeof v === 'string' && BOX_CODE.test(v.trim()))
+    if (code < 5) continue
+    const cols: DetailCols = { veh: code - 5, ord: code - 4, eta: code - 3, etd: code - 2, dl: code - 1, code, name: code + 1, addr: code + 2, dist: code + 3, lng: code + 4, lat: code + 5 }
+    const lat = num(r[cols.lat]), lng = num(r[cols.lng])
+    const ok = !!str(r[cols.veh]) && !!excelTime(r[cols.eta]) && !!excelTime(r[cols.etd]) && lat != null && lat > 45 && lat < 49 && lng != null && lng > 16 && lng < 23
+    if (!ok) throw new Error('A box-sorok oszlopai nem a megszokott sorrendben állnak (jármű, sorszám, érkezés, indulás, határidő, box-kód, név, cím, km, X, Y).')
+    return cols
+  }
+  return null
+}
+// Részlet-sor: box-kód, vagy a járat kezdő / záró (depó) sora — az utóbbinál a kód üres, de van érkezés ÉS indulás
+function isHeaderlessDetail(r: Row, c: DetailCols): boolean {
+  if (!str(r[c.veh])) return false
+  const code = str(r[c.code])
+  return code ? BOX_CODE.test(code) : excelTime(r[c.eta]) != null && excelTime(r[c.etd]) != null
+}
+
+// A terv és a meglévő járatok viszonya: melyik AKTÍV járat maradt ki a fájlból (mentesítő nem számít) — ezeket
+// lehet kivezetni, ha a megbízó új járatokra váltott (pl. R, G, I, J helyett S, T, U, AB).
+export function routesMissingFromPlan<T extends { code: string; active: boolean; is_relief?: boolean | null }>(routes: T[], plan: { code: string }[]): T[] {
+  const codes = new Set(plan.map((p) => p.code.toUpperCase()))
+  return routes.filter((r) => r.active && !r.is_relief && !codes.has(r.code.toUpperCase()))
 }
 
 // Két jármű azonos járatkóddal (pl. „Budapest G” és „Pest G”) → az import a másodikkal
